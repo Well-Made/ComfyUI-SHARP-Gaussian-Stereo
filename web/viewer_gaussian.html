@@ -79,8 +79,10 @@
         .depth-control {
             flex: 1 1 100%; justify-content: center; min-width: 0;
         }
-        .advanced-depth-row { padding-top: 2px; }
-        .depth-control input[type="range"] { width: min(300px, 42vw); }
+        .advanced-depth-row, .advanced-fov-row { padding-top: 2px; }
+        .depth-control input[type="range"], .fov-control input[type="range"] { width: min(300px, 42vw); }
+        .fov-control { flex: 1 1 100%; justify-content: center; min-width: 0; }
+        #fovAdjustmentValue { min-width: 100px; color: #aaa; font: 10px monospace; text-align: center; }
         .background-color-control {
             flex: 1 1 33.333%; min-width: 0; justify-content: center;
         }
@@ -199,6 +201,13 @@
                     <input type="range" id="depthScaleSlider" min="0.1" max="3" step="0.01" value="1">
                     <span id="depthScaleValue">1.00×</span>
                     <button id="resetDepthScale" title="Reset Perceived Depth Scale to 1.00×">Reset</button>
+                </div>
+            </div>
+            <div class="advanced-control-row advanced-fov-row">
+                <div class="control-group fov-control" title="Adjust the vertical field of view relative to the source scene's original FOV">
+                    <label for="fovAdjustmentSlider">FOV Adjustment:</label>
+                    <input type="range" id="fovAdjustmentSlider" min="-30" max="30" step="1" value="0">
+                    <span id="fovAdjustmentValue">0°</span>
                 </div>
             </div>
         </div>
@@ -361,6 +370,274 @@
             swapMouseButtons = event.target.checked;
         });
 
+        // Unrestricted orbit controller. Orientation is accumulated as quaternions
+        // rather than reconstructed from yaw/pitch Euler angles, so the camera can
+        // pass through the poles without pitch clamping or gimbal lock.
+        class QuaternionOrbitControls {
+            constructor(activeCamera, element) {
+                this.camera = activeCamera;
+                this.element = element;
+                this.minZoom = 0.05;
+                this.maxZoom = 30;
+                this.orbitSpeed = 1;
+                this.panSpeed = 1;
+                this.zoomSpeed = 1;
+                this.dampening = 0.12;
+
+                this.distance = 5;
+                this.currentDistance = 5;
+                this.target = activeCamera.position.add(
+                    activeCamera.rotation.apply(new SPLAT.Vector3(0, 0, 1)).multiply(5)
+                );
+                this.currentTarget = this.target.clone();
+                this.rotation = activeCamera.rotation.clone();
+                this.currentRotation = this.rotation.clone();
+
+                this.dragging = false;
+                this.panning = false;
+                this.lastX = 0;
+                this.lastY = 0;
+                this.keys = Object.create(null);
+                this.touchDistance = 0;
+                this.touchMidpoint = null;
+
+                this._onMouseDown = (event) => {
+                    if (event.button !== 0 && event.button !== 2) return;
+                    event.preventDefault();
+                    this.dragging = true;
+                    // The existing mouse remapper sends left-orbit as button 2
+                    // and right-pan as button 0.
+                    this.panning = event.button === 0;
+                    this.lastX = event.clientX;
+                    this.lastY = event.clientY;
+                    window.addEventListener('mousemove', this._onMouseMove);
+                    window.addEventListener('mouseup', this._onMouseUp);
+                };
+                this._onMouseMove = (event) => {
+                    if (!this.dragging) return;
+                    const dx = event.clientX - this.lastX;
+                    const dy = event.clientY - this.lastY;
+                    this.lastX = event.clientX;
+                    this.lastY = event.clientY;
+                    if (this.panning) this._pan(dx, dy, 0.01);
+                    else this._orbit(dx, dy);
+                };
+                this._onMouseUp = () => {
+                    this.dragging = false;
+                    window.removeEventListener('mousemove', this._onMouseMove);
+                    window.removeEventListener('mouseup', this._onMouseUp);
+                };
+                this._onWheel = (event) => {
+                    event.preventDefault();
+                    this._zoom(event.deltaY * 0.0125);
+                };
+                this._onTouchStart = (event) => {
+                    event.preventDefault();
+                    if (event.touches.length === 1) {
+                        this.touchMidpoint = {
+                            x: event.touches[0].clientX,
+                            y: event.touches[0].clientY
+                        };
+                        this.touchDistance = 0;
+                    } else if (event.touches.length >= 2) {
+                        const a = event.touches[0];
+                        const b = event.touches[1];
+                        this.touchMidpoint = {
+                            x: (a.clientX + b.clientX) * 0.5,
+                            y: (a.clientY + b.clientY) * 0.5
+                        };
+                        this.touchDistance = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+                    }
+                };
+                this._onTouchMove = (event) => {
+                    event.preventDefault();
+                    if (event.touches.length === 1 && this.touchMidpoint) {
+                        const touch = event.touches[0];
+                        const dx = touch.clientX - this.touchMidpoint.x;
+                        const dy = touch.clientY - this.touchMidpoint.y;
+                        this._orbit(dx, dy);
+                        this.touchMidpoint = { x: touch.clientX, y: touch.clientY };
+                    } else if (event.touches.length >= 2) {
+                        const a = event.touches[0];
+                        const b = event.touches[1];
+                        const midpoint = {
+                            x: (a.clientX + b.clientX) * 0.5,
+                            y: (a.clientY + b.clientY) * 0.5
+                        };
+                        const distance = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+                        if (this.touchMidpoint) {
+                            this._pan(midpoint.x - this.touchMidpoint.x, midpoint.y - this.touchMidpoint.y, 0.025);
+                        }
+                        if (this.touchDistance > 0) this._zoom((this.touchDistance - distance) * 0.1);
+                        this.touchMidpoint = midpoint;
+                        this.touchDistance = distance;
+                    }
+                };
+                this._onTouchEnd = (event) => {
+                    if (event.touches.length === 0) {
+                        this.touchMidpoint = null;
+                        this.touchDistance = 0;
+                    } else if (event.touches.length === 1) {
+                        this.touchMidpoint = {
+                            x: event.touches[0].clientX,
+                            y: event.touches[0].clientY
+                        };
+                        this.touchDistance = 0;
+                    }
+                };
+                this._onKeyDown = (event) => {
+                    const aliases = {
+                        ArrowUp: 'KeyW', ArrowDown: 'KeyS',
+                        ArrowLeft: 'KeyA', ArrowRight: 'KeyD'
+                    };
+                    this.keys[aliases[event.code] || event.code] = true;
+                };
+                this._onKeyUp = (event) => {
+                    const aliases = {
+                        ArrowUp: 'KeyW', ArrowDown: 'KeyS',
+                        ArrowLeft: 'KeyA', ArrowRight: 'KeyD'
+                    };
+                    this.keys[aliases[event.code] || event.code] = false;
+                };
+
+                element.addEventListener('mousedown', this._onMouseDown);
+                element.addEventListener('wheel', this._onWheel, { passive: false });
+                element.addEventListener('touchstart', this._onTouchStart, { passive: false });
+                element.addEventListener('touchmove', this._onTouchMove, { passive: false });
+                element.addEventListener('touchend', this._onTouchEnd);
+                element.addEventListener('contextmenu', this._preventContextMenu);
+                window.addEventListener('keydown', this._onKeyDown);
+                window.addEventListener('keyup', this._onKeyUp);
+            }
+
+            _preventContextMenu(event) {
+                event.preventDefault();
+            }
+
+            _zoom(amount) {
+                const range = Math.max(1e-6, this.maxZoom - this.minZoom);
+                const factor = 0.1 + 0.9 * Math.max(0, Math.min(1, (this.distance - this.minZoom) / range));
+                this.distance = Math.max(this.minZoom, Math.min(this.maxZoom,
+                    this.distance + amount * this.zoomSpeed * factor));
+            }
+
+            _orbit(dx, dy) {
+                // Derive both orbit axes from the camera's CURRENT orientation.
+                // This keeps the controls entirely camera-relative: horizontal
+                // drag rotates around the camera's own up axis, while vertical
+                // drag rotates around its own right axis. The axes follow every
+                // camera turn, including roll and upside-down orientations.
+                const cameraUp = this.rotation.apply(
+                    new SPLAT.Vector3(0, 1, 0)
+                ).normalize();
+                const cameraRight = this.rotation.apply(
+                    new SPLAT.Vector3(1, 0, 0)
+                ).normalize();
+
+                const yaw = SPLAT.Quaternion.FromAxisAngle(
+                    cameraUp, dx * this.orbitSpeed * 0.003
+                );
+                const pitch = SPLAT.Quaternion.FromAxisAngle(
+                    cameraRight, -dy * this.orbitSpeed * 0.003
+                );
+                // Axes are expressed in world coordinates after being derived
+                // from the camera basis, so apply the increments on the left.
+                this.rotation = pitch.multiply(yaw).multiply(this.rotation).normalize();
+            }
+
+            _pan(dx, dy, scale) {
+                const range = Math.max(1e-6, this.maxZoom - this.minZoom);
+                const factor = 0.1 + 0.9 * Math.max(0, Math.min(1, (this.distance - this.minZoom) / range));
+                const right = this.rotation.apply(new SPLAT.Vector3(1, 0, 0));
+                const up = this.rotation.apply(new SPLAT.Vector3(0, 1, 0));
+                const horizontal = right.multiply(-dx * this.panSpeed * scale * factor);
+                const vertical = up.multiply(-dy * this.panSpeed * scale * factor);
+                this.target = this.target.add(horizontal).add(vertical);
+            }
+
+            setCameraTarget(target) {
+                this.target = target.clone();
+                this.currentTarget = target.clone();
+                const offset = target.subtract(this.camera.position);
+                const distance = offset.magnitude();
+                if (distance > 1e-6) {
+                    this.distance = distance;
+                    this.currentDistance = distance;
+                    this.rotation = SPLAT.Quaternion.LookRotation(offset.divide(distance));
+                    this.currentRotation = this.rotation.clone();
+                    this.camera.rotation = this.rotation.clone();
+                }
+            }
+
+            getTarget() {
+                return this.target.clone();
+            }
+
+            update() {
+                const damping = this.dampening;
+                this.currentTarget = this.currentTarget.lerp(this.target, damping);
+                this.currentDistance += (this.distance - this.currentDistance) * damping;
+                this.currentRotation = this._slerp(this.currentRotation, this.rotation, damping);
+
+                const forward = this.currentRotation.apply(new SPLAT.Vector3(0, 0, 1));
+                this.camera.rotation = this.currentRotation.clone();
+                this.camera.position = this.currentTarget.subtract(forward.multiply(this.currentDistance));
+
+                const moveSpeed = 0.025;
+                const forwardFlat = this.currentRotation.apply(new SPLAT.Vector3(0, 0, 1));
+                const right = this.currentRotation.apply(new SPLAT.Vector3(1, 0, 0));
+                const horizontalForward = new SPLAT.Vector3(forwardFlat.x, 0, forwardFlat.z);
+                if (horizontalForward.magnitude() > 1e-6) horizontalForward.normalize();
+                if (this.keys.KeyW) this.target = this.target.add(horizontalForward.multiply(moveSpeed));
+                if (this.keys.KeyS) this.target = this.target.subtract(horizontalForward.multiply(moveSpeed));
+                if (this.keys.KeyD) this.target = this.target.add(right.multiply(moveSpeed));
+                if (this.keys.KeyA) this.target = this.target.subtract(right.multiply(moveSpeed));
+                if (this.keys.KeyE) this._orbit(-3.333, 0);
+                if (this.keys.KeyQ) this._orbit(3.333, 0);
+                if (this.keys.KeyR) this._orbit(0, -3.333);
+                if (this.keys.KeyF) this._orbit(0, 3.333);
+            }
+
+            _slerp(from, to, amount) {
+                let target = to;
+                let dot = from.x * target.x + from.y * target.y + from.z * target.z + from.w * target.w;
+                if (dot < 0) {
+                    dot = -dot;
+                    target = new SPLAT.Quaternion(-target.x, -target.y, -target.z, -target.w);
+                }
+                if (dot > 0.9995) {
+                    return new SPLAT.Quaternion(
+                        from.x + (target.x - from.x) * amount,
+                        from.y + (target.y - from.y) * amount,
+                        from.z + (target.z - from.z) * amount,
+                        from.w + (target.w - from.w) * amount
+                    ).normalize();
+                }
+                const theta = Math.acos(Math.max(-1, Math.min(1, dot)));
+                const sinTheta = Math.sin(theta);
+                const a = Math.sin((1 - amount) * theta) / sinTheta;
+                const b = Math.sin(amount * theta) / sinTheta;
+                return new SPLAT.Quaternion(
+                    from.x * a + target.x * b,
+                    from.y * a + target.y * b,
+                    from.z * a + target.z * b,
+                    from.w * a + target.w * b
+                ).normalize();
+            }
+
+            dispose() {
+                this._onMouseUp();
+                this.element.removeEventListener('mousedown', this._onMouseDown);
+                this.element.removeEventListener('wheel', this._onWheel);
+                this.element.removeEventListener('touchstart', this._onTouchStart);
+                this.element.removeEventListener('touchmove', this._onTouchMove);
+                this.element.removeEventListener('touchend', this._onTouchEnd);
+                this.element.removeEventListener('contextmenu', this._preventContextMenu);
+                window.removeEventListener('keydown', this._onKeyDown);
+                window.removeEventListener('keyup', this._onKeyUp);
+            }
+        }
+
         // Initialize the viewer
         function initViewer() {
             try {
@@ -376,7 +653,7 @@
                 // Reapply the user's persisted color after both renderers exist.
                 canvas.style.backgroundColor = currentBackgroundColor;
                 canvasRight.style.backgroundColor = currentBackgroundColor;
-                controls = new SPLAT.OrbitControls(camera, viewerContainer);
+                controls = new QuaternionOrbitControls(camera, viewerContainer);
                 // Allow twice as close as before and halve wheel zoom sensitivity.
                 controls.minZoom = 0.05;
                 controls.zoomSpeed = 0.5;
@@ -588,8 +865,12 @@
             errorEl.classList.remove('hidden');
         }
 
-        // Store initial camera params for reset
+        // Store initial camera params for reset and the source scene's baseline FOV.
         let initialCameraData = null;
+        let baseFovYDegrees = null;
+        let baseFocalFx = null;
+        let baseFocalFy = null;
+        let baseFovImageHeight = null;
 
         // Resolution lock state
         let isResolutionLocked = false;
@@ -625,6 +906,14 @@
             console.log('[GaussianViewer] Setting camera from extrinsics/intrinsics');
             console.log('[GaussianViewer] Extrinsics:', JSON.stringify(extrinsics));
             console.log('[GaussianViewer] Intrinsics:', JSON.stringify(intrinsics));
+
+            // Start each run from a clean baseline before applying this scene's intrinsics.
+            if (!(intrinsics && Array.isArray(intrinsics) && intrinsics.length >= 2)) {
+                for (const eyeCamera of [camera, cameraLeft, cameraRight]) {
+                    eyeCamera.data.fx = DEFAULT_FOCAL_LENGTH;
+                    eyeCamera.data.fy = DEFAULT_FOCAL_LENGTH;
+                }
+            }
 
             // Parse extrinsics to get camera position
             // For a 4x4 extrinsics matrix [R|t], camera position in world space is -R^T * t
@@ -759,6 +1048,17 @@
                 console.log('[GaussianViewer] Target Z distance:', targetZ);
             }
 
+            // Treat this run's intrinsic-derived FOV as the slider's zero point.
+            const fovImageHeight = (intrinsics && Array.isArray(intrinsics) && intrinsics.length >= 2)
+                ? Number(intrinsics[1][2]) * 2
+                : Math.max(1, canvas.height || 512);
+            baseFovImageHeight = fovImageHeight;
+            baseFocalFx = camera.data.fx;
+            baseFocalFy = camera.data.fy;
+            baseFovYDegrees = 2 * Math.atan(fovImageHeight / (2 * baseFocalFy)) * 180 / Math.PI;
+            applyFovAdjustment(0);
+            console.log('[GaussianViewer] Baseline vertical FOV:', baseFovYDegrees.toFixed(2), 'degrees');
+
             // Determine the target position (what the camera looks at)
             // For the INITIAL view (matching original image), look STRAIGHT AHEAD along Z axis
             // NOT at the scene center - that would tilt the camera
@@ -811,6 +1111,9 @@
             // Update orbit controls to orbit around the target point
             // This recalculates the internal orbit state from current camera.position
             controls.setCameraTarget(targetPos);
+            // Preserve the initial camera orientation for Reset View. Orbit axes
+            // are derived dynamically from the current camera orientation.
+            initialCameraData.rotation = controls.rotation.clone();
 
             console.log('[GaussianViewer] Camera set to position:', camPosX, camPosY, camPosZ);
             console.log('[GaussianViewer] Looking at target:', targetX, targetY, targetZ);
@@ -1143,73 +1446,98 @@
             }
         }
 
-        // Smoothly reset camera to its initial position.
+        // Smoothly reset camera position, full quaternion orientation, orbit target,
+        // and FOV together without reconstructing orientation through LookRotation.
         function resetCamera() {
             if (!camera || !controls) return;
 
-            // Cancel an unfinished reset if the button is pressed again.
             if (resetAnimationId !== null) {
                 cancelAnimationFrame(resetAnimationId);
                 resetAnimationId = null;
             }
 
-            if (!initialCameraData || !initialCameraData.target) {
+            if (!initialCameraData || !initialCameraData.target || !initialCameraData.rotation) {
                 camera.position.x = 0;
                 camera.position.y = 0;
                 camera.position.z = 5;
                 controls.update();
+                applyFovAdjustment(0);
                 return;
             }
 
             const duration = 900;
             const startTime = performance.now();
-
-            const startPosition = camera.position.clone();
             const endPosition = initialCameraData.position.clone();
+            const startTarget = controls.currentTarget.clone();
             const endTarget = initialCameraData.target.clone();
+            const startRotation = controls.currentRotation.clone();
+            const endRotation = initialCameraData.rotation.clone();
+            const startDistance = controls.currentDistance;
+            const endDistance = endPosition.distanceTo(endTarget);
 
-            // Estimate the current orbit target from the viewing direction.
-            const radius = camera.position.distanceTo(endTarget);
-            const forward = camera.rotation.apply(new SPLAT.Vector3(0, 0, 1));
-            const startTarget = camera.position.add(forward.multiply(radius));
-
-            // Restore focal lengths.
-            if (initialCameraData.fx) {
-                camera.data.fx = initialCameraData.fx;
-            }
-            if (initialCameraData.fy) {
-                camera.data.fy = initialCameraData.fy;
-            }
+            const imageHeight = baseFovImageHeight || Math.max(1, canvas.height || 512);
+            const startFov = 2 * Math.atan(imageHeight / (2 * camera.data.fy)) * 180 / Math.PI;
+            const endFov = baseFovYDegrees;
+            const safeBaseFov = Math.max(0.0001, Math.min(179.9999, endFov));
 
             const animate = (now) => {
                 const rawT = Math.min((now - startTime) / duration, 1);
-
-                // Ease in-out cubic.
                 const t = rawT < 0.5
                     ? 4 * rawT * rawT * rawT
                     : 1 - Math.pow(-2 * rawT + 2, 3) / 2;
-
-                const position = new SPLAT.Vector3(
-                    startPosition.x + (endPosition.x - startPosition.x) * t,
-                    startPosition.y + (endPosition.y - startPosition.y) * t,
-                    startPosition.z + (endPosition.z - startPosition.z) * t
-                );
 
                 const target = new SPLAT.Vector3(
                     startTarget.x + (endTarget.x - startTarget.x) * t,
                     startTarget.y + (endTarget.y - startTarget.y) * t,
                     startTarget.z + (endTarget.z - startTarget.z) * t
                 );
+                const rotation = controls._slerp(startRotation, endRotation, t);
+                const distance = startDistance + (endDistance - startDistance) * t;
 
-                camera.position = position;
-                controls.setCameraTarget(target);
-                controls.update();
+                const currentFov = startFov + (endFov - startFov) * t;
+                const safeCurrentFov = Math.max(0.0001, Math.min(179.9999, currentFov));
+                const focalScale = Math.tan(safeBaseFov * Math.PI / 360) /
+                    Math.tan(safeCurrentFov * Math.PI / 360);
+                const fx = baseFocalFx * focalScale;
+                const fy = baseFocalFy * focalScale;
+
+                for (const eyeCamera of [camera, cameraLeft, cameraRight]) {
+                    if (!eyeCamera) continue;
+                    eyeCamera.data.fx = fx;
+                    eyeCamera.data.fy = fy;
+                }
+
+                const offset = currentFov - endFov;
+                fovAdjustmentInput.value = String(offset);
+                const offsetLabel = `${offset > 0 ? '+' : ''}${offset.toFixed(1)}°`;
+                fovAdjustmentValue.textContent = `${offsetLabel} (${currentFov.toFixed(1)}°)`;
+
+                // Update every controller state component directly. Calling
+                // setCameraTarget here would invoke LookRotation and discard roll.
+                controls.target = target.clone();
+                controls.currentTarget = target.clone();
+                controls.distance = distance;
+                controls.currentDistance = distance;
+                controls.rotation = rotation.clone();
+                controls.currentRotation = rotation.clone();
+                const forward = rotation.apply(new SPLAT.Vector3(0, 0, 1));
+                camera.rotation = rotation.clone();
+                camera.position = target.subtract(forward.multiply(distance));
 
                 if (rawT < 1) {
                     resetAnimationId = requestAnimationFrame(animate);
                 } else {
                     resetAnimationId = null;
-                    console.log('[GaussianViewer] Smooth camera reset completed');
+                    controls.target = endTarget.clone();
+                    controls.currentTarget = endTarget.clone();
+                    controls.distance = endDistance;
+                    controls.currentDistance = endDistance;
+                    controls.rotation = endRotation.clone();
+                    controls.currentRotation = endRotation.clone();
+                    camera.position = endPosition.clone();
+                    camera.rotation = endRotation.clone();
+                    applyFovAdjustment(0);
+                    console.log('[GaussianViewer] Smooth camera, orientation, and FOV reset completed');
                 }
             };
 
@@ -1467,7 +1795,47 @@
         // Gaussian depth and size controls.
         const depthScaleInput = document.getElementById('depthScaleSlider');
         const depthScaleValue = document.getElementById('depthScaleValue');
+        const fovAdjustmentInput = document.getElementById('fovAdjustmentSlider');
+        const fovAdjustmentValue = document.getElementById('fovAdjustmentValue');
         const scaleInput = document.getElementById('gaussianScaleValue');
+
+        function applyFovAdjustment(value) {
+            if (!Number.isFinite(baseFovYDegrees) ||
+                !Number.isFinite(baseFocalFx) || !Number.isFinite(baseFocalFy) ||
+                baseFocalFx <= 0 || baseFocalFy <= 0) {
+                return;
+            }
+
+            const parsed = Number.parseFloat(value);
+            const offset = Math.max(-30, Math.min(30, Number.isFinite(parsed) ? parsed : 0));
+            const requestedFov = baseFovYDegrees + offset;
+            const targetFov = Math.max(0, Math.min(180, requestedFov));
+
+            // The exact 0° and 180° limits are singular for perspective projection.
+            // Keep the displayed/clamped range exact while using a tiny numerical margin
+            // for the focal-length calculation at those two endpoints.
+            const safeBaseFov = Math.max(0.0001, Math.min(179.9999, baseFovYDegrees));
+            const safeTargetFov = Math.max(0.0001, Math.min(179.9999, targetFov));
+            const focalScale = Math.tan(safeBaseFov * Math.PI / 360) /
+                Math.tan(safeTargetFov * Math.PI / 360);
+            const fx = baseFocalFx * focalScale;
+            const fy = baseFocalFy * focalScale;
+
+            // Keep the master camera and both stereo eye cameras on the same FOV.
+            for (const eyeCamera of [camera, cameraLeft, cameraRight]) {
+                if (!eyeCamera) continue;
+                eyeCamera.data.fx = fx;
+                eyeCamera.data.fy = fy;
+            }
+
+            fovAdjustmentInput.value = String(offset);
+            const offsetLabel = `${offset > 0 ? '+' : ''}${offset}°`;
+            fovAdjustmentValue.textContent = `${offsetLabel} (${targetFov.toFixed(1)}°)`;
+        }
+
+        fovAdjustmentInput.addEventListener('input', (event) => {
+            applyFovAdjustment(event.target.value);
+        });
 
         function getSplatPositionArray(splat) {
             if (!splat || !splat.data) return null;
