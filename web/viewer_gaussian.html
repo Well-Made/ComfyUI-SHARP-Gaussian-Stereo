@@ -152,8 +152,8 @@
             <div class="control-group stereo-mode-control">
                 <label for="stereoMode">Stereo Mode:</label>
                 <select id="stereoMode" title="Parallel: both cameras keep the same viewing direction and shift sideways. Toe-in: cameras rotate inward toward a shared convergence point.">
-                    <option value="parallel">Parallel</option>
-                    <option value="toe-in" selected>Toe-in</option>
+                    <option value="parallel" selected>Parallel</option>
+                    <option value="toe-in">Toe-in</option>
                 </select>
             </div>
         </div>
@@ -319,6 +319,11 @@
         // Default focal length
         const DEFAULT_FOCAL_LENGTH = 30;
 
+        // Keep the far clipping plane beyond any practical scene distance.
+        // Infinity is not valid because the bundled camera projection matrix
+        // uses finite far-plane arithmetic.
+        const CAMERA_FAR = 1.0e9;
+
         // gsplat.js maps the left button to pan and the right button to orbit.
         // Remap the event before its OrbitControls listener to provide the
         // intended defaults: left = orbit, right = pan. The checkbox reverses it.
@@ -376,10 +381,8 @@
                 controls.minZoom = 0.05;
                 controls.zoomSpeed = 0.5;
 
-                // Keep the clipping range consistent across the master and both eye cameras.
-                // Near is halved and far is doubled relative to gsplat.js defaults.
+                // Keep the far plane effectively disabled for the master and both eye cameras.
                 const CAMERA_NEAR = 0.05;
-                const CAMERA_FAR = 200.0;
                 for (const eyeCamera of [camera, cameraLeft, cameraRight]) {
                     eyeCamera.data.fx = DEFAULT_FOCAL_LENGTH;
                     eyeCamera.data.fy = DEFAULT_FOCAL_LENGTH;
