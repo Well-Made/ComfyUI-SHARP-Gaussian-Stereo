@@ -25,6 +25,26 @@ app.registerExtension({
         ) {
             console.log("[Gaussian Stereo] Registering Preview Gaussian node");
 
+            // Preserve the original save_to_output toggle when migrating workflows.
+            // Older widget layouts were [focal_length_mm, save_to_output]. The first
+            // export-controls layout was [focal_length_mm, format, save_path, image_path?].
+            const onConfigure = nodeType.prototype.onConfigure;
+            nodeType.prototype.onConfigure = function(info) {
+                if (Array.isArray(info?.widgets_values)) {
+                    const values = [...info.widgets_values];
+                    if (values.length >= 2 && typeof values[1] === 'boolean') {
+                        // Original layout: keep the user's save/disable choice.
+                        if (values.length === 2) values.push('ply', '');
+                    } else if (values.length >= 2 && typeof values[1] === 'string') {
+                        // Export layout: insert the new toggle without shifting the
+                        // existing format, path, or optional image_path values.
+                        values.splice(1, 0, true);
+                        info = { ...info, widgets_values: values };
+                    }
+                }
+                return onConfigure?.apply(this, [info]);
+            };
+
             const onNodeCreated = nodeType.prototype.onNodeCreated;
             nodeType.prototype.onNodeCreated = function() {
                 const r = onNodeCreated ? onNodeCreated.apply(this, arguments) : undefined;
@@ -124,7 +144,7 @@ app.registerExtension({
                     if (pendingCaptureRequest) sendCaptureLoadRequest(pendingCaptureRequest);
                 });
 
-                // The backend emits this event after SHARP has written the PLY.
+                // The backend emits this event after SHARP has written the PLY used by the viewer.
                 // Load it immediately so the viewer can capture its initial frame
                 // before the Python node returns its IMAGE output.
                 const captureRequestListener = (event) => {
@@ -276,28 +296,29 @@ app.registerExtension({
 
                     // The message IS the UI data (not message.ui)
                     if (message?.ply_file && message.ply_file[0]) {
+                        if (message.save_to_output?.[0] === false) {
+                            infoPanel.innerHTML = '<div style="color: #aaa;">Preview only — export file saving is disabled</div>';
+                            return;
+                        }
                         const filename = message.ply_file[0];
-                        const displayName = message.filename?.[0] || filename;
-                        const fileSizeMb = message.file_size_mb?.[0] || 'N/A';
+                        const displayName = message.output_filename?.[0] || message.filename?.[0] || filename;
+                        const fileSizeMb = message.output_file_size_mb?.[0] || message.file_size_mb?.[0] || 'N/A';
+                        const outputFormat = String(message.format?.[0] || 'ply').toUpperCase();
 
                         // Extract camera parameters if provided
                         const extrinsics = message.extrinsics?.[0] || null;
                         const intrinsics = message.intrinsics?.[0] || null;
 
-                        // Show PLY metadata only for files explicitly saved to output.
-                        // For temp previews, retain the same reserved panel height but leave it blank.
-                        if (message.save_to_output?.[0] !== false) {
-                            infoPanel.innerHTML = `
-                                <div style="display: grid; grid-template-columns: auto 1fr; gap: 2px 8px;">
-                                    <span style="color: #888;">File:</span>
-                                    <span style="color: #6cc;">${displayName}</span>
-                                    <span style="color: #888;">Size:</span>
-                                    <span>${fileSizeMb} MB</span>
-                                </div>
-                            `;
-                        } else {
-                            infoPanel.innerHTML = "";
-                        }
+                        // Show the exported file metadata; the viewer may use a separate
+                        // temporary PLY when the selected export format is SPZ/KSPLAT.
+                        infoPanel.innerHTML = `
+                            <div style="display: grid; grid-template-columns: auto 1fr; gap: 2px 8px;">
+                                <span style="color: #888;">${outputFormat}:</span>
+                                <span style="color: #6cc;">${displayName}</span>
+                                <span style="color: #888;">Size:</span>
+                                <span>${fileSizeMb} MB</span>
+                            </div>
+                        `;
 
                         // The backend-triggered load already populated the viewer
                         // before the IMAGE output was returned. Avoid loading the same
