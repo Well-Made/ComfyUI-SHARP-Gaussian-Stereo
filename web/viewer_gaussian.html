@@ -573,6 +573,10 @@
                 return this.target.clone();
             }
 
+            getCurrentTarget() {
+                return this.currentTarget.clone();
+            }
+
             update() {
                 const damping = this.dampening;
                 this.currentTarget = this.currentTarget.lerp(this.target, damping);
@@ -775,7 +779,12 @@
                 return;
             }
 
-            const target = controls?.getTarget?.() ?? initialCameraData?.target;
+            // Use the target currently represented by the rendered master camera,
+            // not the immediately-updated interaction target. During damped panning
+            // the latter is ahead of the camera and makes Toe-in convergence jump.
+            const target = controls?.getCurrentTarget?.()
+                ?? controls?.getTarget?.()
+                ?? initialCameraData?.target;
             const distance = target
                 ? camera.position.distanceTo(target)
                 : Math.max(1, camera.position.magnitude());
@@ -799,7 +808,36 @@
                     const direction = convergenceTarget.clone()
                         .subtract(eyePosition)
                         .normalize();
-                    eyeCamera.rotation = SPLAT.Quaternion.LookRotation(direction);
+
+                    // Swing the master camera's current orientation toward this
+                    // eye's convergence direction. Unlike LookRotation(), this
+                    // preserves the camera's roll and remains continuous when the
+                    // viewer passes the poles or turns upside down.
+                    const masterForward = camera.rotation.apply(
+                        new SPLAT.Vector3(0, 0, 1)
+                    ).normalize();
+                    const cross = masterForward.cross(direction);
+                    const crossLength = cross.magnitude();
+                    const dot = Math.max(-1, Math.min(1, masterForward.dot(direction)));
+                    let swing;
+
+                    if (crossLength > 1e-8) {
+                        swing = SPLAT.Quaternion.FromAxisAngle(
+                            cross.divide(crossLength),
+                            Math.atan2(crossLength, dot)
+                        );
+                    } else if (dot < 0) {
+                        // Exact opposite directions are ambiguous; use the
+                        // master's own up axis rather than a global reference.
+                        const cameraUp = camera.rotation.apply(
+                            new SPLAT.Vector3(0, 1, 0)
+                        ).normalize();
+                        swing = SPLAT.Quaternion.FromAxisAngle(cameraUp, Math.PI);
+                    } else {
+                        swing = new SPLAT.Quaternion();
+                    }
+
+                    eyeCamera.rotation = swing.multiply(camera.rotation).normalize();
                 } else {
                     eyeCamera.rotation = camera.rotation.clone();
                 }
