@@ -8,8 +8,12 @@ EXTRINSICS and INTRINSICS for workflow compatibility. They are not STRING inputs
 
 import base64
 import math
+import ntpath
+import os
+import re
 from pathlib import Path
 import threading
+import time
 import uuid
 
 import numpy as np
@@ -214,25 +218,201 @@ class SharpGaussianStereoPreview(GaussianStereoPreview):
                         "Perceived Depth Scale provides a real-time viewer-side alternative."
                     ),
                 }),
-                "save_to_output": ("BOOLEAN", {"default": True}),
+                "save_to_output": ("BOOLEAN", {
+                    "default": True,
+                    "tooltip": "Save the exported Gaussian Splat file. Disable to run the preview without creating an export file.",
+                }),
+                "format": (["ply", "spz", "ksplat"], {
+                    "default": "ply",
+                    "tooltip": (
+                        "Choose the exported file format. PLY stores floating-point "
+                        "attributes; SPZ and KSPLAT are more compact and quantize attributes."
+                    ),
+                }),
+                "save_path": ("STRING", {
+                    "default": "",
+                    "multiline": False,
+                    "tooltip": (
+                        "Destination folder. Empty saves to ComfyUI/output. A relative "
+                        "path is created inside output; a drive-qualified absolute path "
+                        "is used as-is."
+                    ),
+                }),
             },
             "optional": {
+                "image_path": ("STRING", {
+                    "default": "",
+                    "multiline": False,
+                    "tooltip": (
+                        "Optional source image path or filename. Its basename is used "
+                        "for the exported Gaussian file."
+                    ),
+                }),
                 "extrinsics": ("EXTRINSICS",),
                 "intrinsics": ("INTRINSICS",),
             },
             "hidden": {"unique_id": "UNIQUE_ID"},
         }
 
-    RETURN_TYPES = ("IMAGE",)
-    RETURN_NAMES = ("image",)
+    RETURN_TYPES = ("IMAGE", "SPLAT")
+    RETURN_NAMES = ("image", "splat")
     FUNCTION = "run"
     CATEGORY = "utils/preview"
     OUTPUT_NODE = True
 
     @classmethod
-    def IS_CHANGED(cls, model, image, focal_length_mm=30.0,
-                   save_to_output=True, extrinsics=None, intrinsics=None, unique_id=None):
+    def IS_CHANGED(cls, model, image, focal_length_mm=30.0, save_to_output=True,
+                   format="ply", save_path="", image_path="", extrinsics=None,
+                   intrinsics=None, unique_id=None):
         return float("nan")
+
+    @staticmethod
+    def _resolve_save_directory(raw_path):
+        output_root = Path(folder_paths.get_output_directory()).resolve()
+        value = str(raw_path or "").strip().strip('"')
+        if not value:
+            directory = output_root
+        else:
+            drive, _ = ntpath.splitdrive(value)
+            if drive:
+                if not ntpath.isabs(value):
+                    raise ValueError(
+                        f"Save path has a drive letter but is not absolute: {value}"
+                    )
+                directory = Path(value).expanduser().resolve()
+            else:
+                # A path without a drive is always relative to ComfyUI/output.
+                relative_value = value.lstrip("\\/").replace("\\", os.sep)
+                directory = (output_root / relative_value).resolve()
+                if directory != output_root and output_root not in directory.parents:
+                    raise ValueError("Relative save_path must remain inside ComfyUI/output")
+        directory.mkdir(parents=True, exist_ok=True)
+        if not directory.is_dir():
+            raise NotADirectoryError(f"Save path is not a directory: {directory}")
+        return directory
+
+    @staticmethod
+    def _source_stem(image_path):
+        value = str(image_path or "").strip().strip('"')
+        if value:
+            basename = ntpath.basename(value.replace("/", "\\"))
+            stem = ntpath.splitext(basename)[0]
+            stem = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", stem).strip(" .")
+            if stem:
+                return stem
+        return f"gaussian_stereo_{int(time.time() * 1000)}"
+
+    @staticmethod
+    def _reserve_unique_path(directory, stem, extension):
+        """Atomically reserve a non-existing output filename."""
+        suffix = f".{extension.lstrip('.')}"
+        for index in range(1_000_000):
+            filename = stem if index == 0 else f"{stem}_{index:04d}"
+            candidate = directory / f"{filename}{suffix}"
+            try:
+                descriptor = os.open(candidate, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            except FileExistsError:
+                continue
+            os.close(descriptor)
+            return candidate
+        raise FileExistsError(f"Could not find an available filename for {stem}{suffix}")
+
+    @classmethod
+    def _is_inside_comfy_roots(cls, path):
+        resolved = Path(path).resolve()
+        return any(resolved == root or root in resolved.parents for root in cls._allowed_roots())
+
+    @staticmethod
+    def _to_comfy_splat(gaussians):
+        """Convert SHARP's activated Gaussians to ComfyUI's native SPLAT type."""
+        try:
+            from comfy_api.latest import Types
+        except ImportError as exc:
+            raise RuntimeError(
+                "This ComfyUI version does not expose the native SPLAT type. "
+                "Update ComfyUI to a version that includes Gaussian Splat nodes."
+            ) from exc
+
+        from .sharp.color_space import linearRGB2sRGB
+
+        positions = gaussians.mean_vectors.to(dtype=torch.float32)
+        scales = gaussians.singular_values.to(dtype=torch.float32)
+        rotations = gaussians.quaternions.to(dtype=torch.float32)
+        opacities = gaussians.opacities.to(dtype=torch.float32).unsqueeze(-1)
+
+        # ComfyUI SPLAT stores base colour as degree-0 spherical harmonics.
+        # SHARP provides linear RGB, so convert it to sRGB before encoding SH DC.
+        srgb = linearRGB2sRGB(gaussians.colors.to(dtype=torch.float32))
+        sh_dc = (srgb - 0.5) / math.sqrt(1.0 / (4.0 * math.pi))
+        sh = sh_dc.unsqueeze(-2)
+
+        return Types.SPLAT(positions, scales, rotations, opacities, sh)
+
+    @staticmethod
+    def _write_selected_format(gaussians, format_name, focal_length_px, image_shape, output_path):
+        from .sharp.gaussians import save_ply
+
+        if format_name == "ply":
+            save_ply(gaussians, focal_length_px, image_shape, output_path)
+            return
+
+        # Reuse the serializers shipped with ComfyUI Core's Create 3D File (from Splat)
+        # node, so the exported SPZ/KSPLAT files follow ComfyUI's own format implementation.
+        try:
+            from comfy_extras.nodes_gaussian_splat import SplatToFile3D
+            writer = SplatToFile3D.FORMAT_WRITERS[format_name]
+        except (ImportError, AttributeError, KeyError) as exc:
+            raise RuntimeError(
+                f"ComfyUI Core does not provide the '{format_name}' Gaussian Splat serializer. "
+                "Update ComfyUI to a version that includes Create 3D File (from Splat)."
+            ) from exc
+
+        from .sharp.color_space import linearRGB2sRGB
+        positions = gaussians.mean_vectors.flatten(0, 1)
+        scales = gaussians.singular_values.flatten(0, 1)
+        rotations = gaussians.quaternions.flatten(0, 1)
+        opacities = gaussians.opacities.flatten(0, 1).reshape(-1, 1)
+        srgb = linearRGB2sRGB(gaussians.colors.flatten(0, 1))
+        sh_dc = (srgb - 0.5) / math.sqrt(1.0 / (4.0 * math.pi))
+        sh = sh_dc.unsqueeze(1)
+        payload = writer(positions, scales, rotations, opacities, sh)
+        if not isinstance(payload, (bytes, bytearray, memoryview)) or not payload:
+            raise RuntimeError(f"ComfyUI Core returned an invalid {format_name.upper()} payload")
+        with open(output_path, "wb") as file:
+            file.write(payload)
+
+    @staticmethod
+    def _track_preview_temp(node_id, preview_path):
+        node_key = str(node_id)
+        temp_root = Path(folder_paths.get_temp_directory()).resolve()
+        with _TEMP_PLY_LOCK:
+            previous = _TEMP_PLY_BY_NODE.get(node_key)
+            if previous is not None and Path(previous).resolve() != Path(preview_path).resolve():
+                try:
+                    previous_resolved = Path(previous).resolve()
+                    if (previous_resolved.parent == temp_root
+                            and previous_resolved.name.startswith("gaussian_stereo_preview_")
+                            and previous_resolved.suffix.lower() == ".ply"):
+                        previous_resolved.unlink(missing_ok=True)
+                except OSError as cleanup_error:
+                    print(f"[Gaussian Stereo] Could not remove previous temp PLY {previous}: {cleanup_error}")
+            _TEMP_PLY_BY_NODE[node_key] = Path(preview_path)
+
+    @staticmethod
+    def _clear_preview_temp(node_id):
+        node_key = str(node_id)
+        temp_root = Path(folder_paths.get_temp_directory()).resolve()
+        with _TEMP_PLY_LOCK:
+            previous = _TEMP_PLY_BY_NODE.pop(node_key, None)
+            if previous is not None:
+                try:
+                    previous_resolved = Path(previous).resolve()
+                    if (previous_resolved.parent == temp_root
+                            and previous_resolved.name.startswith("gaussian_stereo_preview_")
+                            and previous_resolved.suffix.lower() == ".ply"):
+                        previous_resolved.unlink(missing_ok=True)
+                except OSError as cleanup_error:
+                    print(f"[Gaussian Stereo] Could not remove previous temp PLY {previous}: {cleanup_error}")
 
     @staticmethod
     def _send_capture_request(run_id, node_id, path, extrinsics_data, intrinsics_data):
@@ -253,8 +433,9 @@ class SharpGaussianStereoPreview(GaussianStereoPreview):
         tensor = torch.from_numpy(array).to(dtype=torch.float32).div_(255.0)
         return tensor.unsqueeze(0)
 
-    def run(self, model, image, focal_length_mm=30.0,
-            save_to_output=True, extrinsics=None, intrinsics=None, unique_id=None):
+    def run(self, model, image, focal_length_mm=30.0, save_to_output=True,
+            format="ply", save_path="", image_path="", extrinsics=None,
+            intrinsics=None, unique_id=None):
         if getattr(image, "ndim", None) != 4:
             raise ValueError("Expected IMAGE tensor with shape [B,H,W,C]")
         if image.shape[0] != 1:
@@ -262,44 +443,81 @@ class SharpGaussianStereoPreview(GaussianStereoPreview):
         if unique_id is None:
             raise RuntimeError("ComfyUI did not provide the preview node ID; cannot request the browser capture")
 
+        format_name = str(format or "ply").strip().lower()
+        if format_name not in ("ply", "spz", "ksplat"):
+            raise ValueError(f"Unsupported Gaussian Splat format: {format_name}")
+        save_export = bool(save_to_output)
+        if save_export and format_name != "ply":
+            try:
+                from comfy_extras.nodes_gaussian_splat import SplatToFile3D
+                if format_name not in SplatToFile3D.FORMAT_WRITERS:
+                    raise KeyError(format_name)
+            except (ImportError, AttributeError, KeyError) as exc:
+                raise RuntimeError(
+                    f"ComfyUI Core does not provide the '{format_name}' Gaussian Splat serializer. "
+                    "Update ComfyUI to a version that includes Create 3D File (from Splat)."
+                ) from exc
+
+        output_path = None
+        if save_export:
+            output_directory = self._resolve_save_directory(save_path)
+            output_stem = self._source_stem(image_path)
+            output_path = self._reserve_unique_path(output_directory, output_stem, format_name)
         run_id = uuid.uuid4().hex
         capture_event = threading.Event()
         pending = {"event": capture_event, "image_bytes": None, "error": None}
         with _CAPTURE_LOCK:
             _PENDING_CAPTURES[run_id] = pending
 
+        export_completed = False
         try:
-            output_dir = (folder_paths.get_output_directory() if save_to_output
-                          else folder_paths.get_temp_directory())
-            Path(output_dir).mkdir(parents=True, exist_ok=True)
             from .sharp_inference import run_sharp_inference
-            ply_value, sharp_extrinsics, sharp_intrinsics = run_sharp_inference(
-                model_config=model, image=image, output_dir=output_dir,
-                focal_length_mm=focal_length_mm, extrinsics=extrinsics, intrinsics=intrinsics,
+            from .sharp.gaussians import save_ply
+
+            gaussians, focal_px, image_shape, sharp_extrinsics, sharp_intrinsics = run_sharp_inference(
+                model_config=model,
+                image=image,
+                focal_length_mm=focal_length_mm,
+                extrinsics=extrinsics,
+                intrinsics=intrinsics,
             )
-            path = self._resolve_ply_path(ply_value)
-            if not save_to_output:
-                node_key = str(unique_id)
-                temp_root = Path(folder_paths.get_temp_directory()).resolve()
-                with _TEMP_PLY_LOCK:
-                    previous = _TEMP_PLY_BY_NODE.get(node_key)
-                    if previous is not None and previous != path:
-                        try:
-                            previous_resolved = Path(previous).resolve()
-                            if (previous_resolved.parent == temp_root
-                                    and previous_resolved.name.startswith("gaussian_stereo_")
-                                    and previous_resolved.suffix.lower() == ".ply"):
-                                previous_resolved.unlink(missing_ok=True)
-                        except OSError as cleanup_error:
-                            print(f"[Gaussian Stereo] Could not remove previous temp PLY {previous}: {cleanup_error}")
-                    _TEMP_PLY_BY_NODE[node_key] = path
+            if save_export:
+                self._write_selected_format(
+                    gaussians, format_name, focal_px, image_shape, output_path
+                )
+                if not output_path.is_file() or output_path.stat().st_size == 0:
+                    raise RuntimeError(f"The {format_name.upper()} export was not written correctly")
+                export_completed = True
 
             extrinsics_data = self._validate_matrix(sharp_extrinsics, "extrinsics", 4, 4)
             intrinsics_data = self._validate_matrix(sharp_intrinsics, "intrinsics", 3, 3)
 
-            # Ask the browser viewer to load this run's PLY and capture its initial
+            # The browser viewer currently consumes PLY. For SPZ/KSPLAT exports,
+            # and for PLY files outside ComfyUI's served folders, create a temporary
+            # PLY solely for preview/canvas capture.
+            if save_export and format_name == "ply" and self._is_inside_comfy_roots(output_path):
+                preview_path = self._resolve_ply_path(str(output_path))
+                self._clear_preview_temp(unique_id)
+            else:
+                temp_directory = Path(folder_paths.get_temp_directory()).resolve()
+                temp_directory.mkdir(parents=True, exist_ok=True)
+                preview_path = self._reserve_unique_path(
+                    temp_directory,
+                    f"gaussian_stereo_preview_{int(time.time() * 1000)}",
+                    "ply",
+                )
+                try:
+                    save_ply(gaussians, focal_px, image_shape, preview_path)
+                except Exception:
+                    preview_path.unlink(missing_ok=True)
+                    raise
+                self._track_preview_temp(unique_id, preview_path)
+
+            # Ask the browser viewer to load the PLY and capture its initial
             # composed canvas. The node waits on a worker thread, not the aiohttp loop.
-            self._send_capture_request(run_id, unique_id, path, extrinsics_data, intrinsics_data)
+            self._send_capture_request(
+                run_id, unique_id, preview_path, extrinsics_data, intrinsics_data
+            )
             if not capture_event.wait(_CAPTURE_TIMEOUT_SECONDS):
                 raise TimeoutError(
                     "Timed out waiting for the browser viewer to produce the initial stereo image. "
@@ -311,21 +529,36 @@ class SharpGaussianStereoPreview(GaussianStereoPreview):
                 raise RuntimeError("Browser capture completed without returning an image")
 
             output_image = self._decode_capture(pending["image_bytes"])
+            output_splat = self._to_comfy_splat(gaussians)
             ui_data = {
-                "ply_file": [str(path)],
-                "filename": [path.name],
-                "file_size_mb": [round(path.stat().st_size / (1024 * 1024), 2)],
-                "save_to_output": [bool(save_to_output)],
+                "ply_file": [str(preview_path)],
+                "filename": [preview_path.name],
+                "file_size_mb": [round(preview_path.stat().st_size / (1024 * 1024), 2)],
+                "save_to_output": [save_export],
             }
+            if save_export:
+                ui_data.update({
+                    "output_file": [str(output_path)],
+                    "output_filename": [output_path.name],
+                    "output_file_size_mb": [round(output_path.stat().st_size / (1024 * 1024), 2)],
+                    "format": [format_name],
+                })
             if extrinsics_data is not None:
                 ui_data["extrinsics"] = [extrinsics_data]
             if intrinsics_data is not None:
                 ui_data["intrinsics"] = [intrinsics_data]
-            return {"ui": ui_data, "result": (output_image,)}
+            return {"ui": ui_data, "result": (output_image, output_splat)}
+        except Exception:
+            # Remove partial exports, but keep a completed export if browser capture fails.
+            if output_path is not None and not export_completed:
+                try:
+                    output_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            raise
         finally:
             with _CAPTURE_LOCK:
                 _PENDING_CAPTURES.pop(run_id, None)
-
 
 
 from .sharp_model import LoadSharpModel

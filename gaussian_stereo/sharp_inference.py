@@ -1,4 +1,4 @@
-"""Single-image SHARP inference and PLY export.
+"""Single-image SHARP inference and Gaussian scene preparation.
 
 Adapted from ComfyUI-Sharp (GPL-3.0), nodes/predict.py. The comfy-env
 registration/proxy layer and unrelated batch/depth outputs are intentionally
@@ -8,13 +8,12 @@ not used here.
 import hashlib
 import logging
 import time
-from pathlib import Path
 
 import numpy as np
 import torch
 import torch.nn.functional as F
 
-from .sharp.gaussians import save_ply, unproject_gaussians
+from .sharp.gaussians import unproject_gaussians
 from .sharp.model import MonodepthOutput
 from .sharp_model import _load_sharp_model
 from .utils.image import convert_focallength
@@ -101,7 +100,7 @@ def _predict_image_cached(patcher, image_np, f_px, device, extrinsics=None, intr
 
 
 @torch.no_grad()
-def run_sharp_inference(model_config, image, output_dir, focal_length_mm=30.0,
+def run_sharp_inference(model_config, image, focal_length_mm=30.0,
                         extrinsics=None, intrinsics=None):
     import comfy.model_management
 
@@ -150,9 +149,16 @@ def run_sharp_inference(model_config, image, output_dir, focal_length_mm=30.0,
         extrinsics=img_extrinsics, intrinsics=img_intrinsics,
     )
 
-    Path(output_dir).mkdir(parents=True, exist_ok=True)
-    output_path = Path(output_dir) / f"gaussian_stereo_{int(time.time() * 1000)}.ply"
-    _, metadata = save_ply(gaussians, f_px, (height, width), output_path)
-    log.info("Saved SHARP PLY: %s (%s gaussians)", output_path, f"{metadata['num_gaussians']:,}")
+    extrinsic_data = [
+        [1, 0, 0, 0],
+        [0, 1, 0, 0],
+        [0, 0, 1, 0],
+        [0, 0, 0, 1],
+    ]
+    intrinsic_data = [
+        [f_px, 0, width * 0.5],
+        [0, f_px, height * 0.5],
+        [0, 0, 1],
+    ]
     comfy.model_management.soft_empty_cache()
-    return str(output_path), metadata["extrinsic"], metadata["intrinsic"]
+    return gaussians, f_px, (height, width), extrinsic_data, intrinsic_data
