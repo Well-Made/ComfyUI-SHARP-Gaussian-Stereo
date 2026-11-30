@@ -7,7 +7,7 @@ A standalone ComfyUI custom-node package for turning a single photograph into a 
 
 ## What it does
 
-The package runs Apple's [SHARP](https://github.com/apple/ml-sharp) model on a ComfyUI image and exports the predicted scene as a `.ply` Gaussian Splat. The bundled viewer can display the result in stereo or mono, with controls for camera movement, splat size, and perceived depth.
+The package runs Apple's [SHARP](https://github.com/apple/ml-sharp) model on a ComfyUI image and can export the predicted Gaussian Splat scene as PLY, SPZ, or KSPLAT. It also provides native ComfyUI `IMAGE` and `SPLAT` outputs. The bundled viewer can display the result in stereo or mono, with controls for camera movement, splat size, and perceived depth.
 
 SHARP is a **single-image view-synthesis model**, not a full scene-generation or multi-view reconstruction system. It infers a compact 3D representation from the information available in one photograph and is intended for small viewpoint changes around the source camera view.
 
@@ -147,6 +147,10 @@ The SHARP checkpoint is downloaded from the official [`apple/Sharp` Hugging Face
 **Important:** the checkpoint is governed by Apple's [Apple Machine Learning Research Model License Agreement](LICENSES/APPLE-MODEL-LICENSE.txt). The license restricts use to the defined Research Purposes and excludes commercial exploitation, product development, and use in a commercial product or service. Read the full agreement before downloading or using the weights.
 
 The SHARP architecture files retain Apple's copyright and license notices. The ComfyUI integration adapted from ComfyUI-Sharp is distributed under GPL-3.0. Third-party components and their licenses are listed in [`LICENSES/THIRD_PARTY_NOTICES.md`](LICENSES/THIRD_PARTY_NOTICES.md) and [`UPSTREAM_SOURCES.md`](UPSTREAM_SOURCES.md).
+
+## Related Projects
+
+- [ComfyUI-SHARP-VR-Video](https://github.com/jerg-git/ComfyUI-SHARP-VR-Video) — an independent community fork of this project focused on processing video frames in batches and generating side-by-side stereoscopic video for VR.
 
 ## Acknowledgements and upstream projects
 
