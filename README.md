@@ -18,8 +18,9 @@ SHARP is a **single-image view-synthesis model**, not a full scene-generation or
 - ComfyUI model management with FP16 as the default precision; `auto`, `bf16`, and `fp32` are also available.
 - Interactive stereo viewer with Parallel and Toe-in camera modes, plus a centered mono view.
 - Viewer-side controls for mouse mapping, Gaussian splat size, and perceived depth.
-- Optional PLY saving to ComfyUI's output directory, or temporary preview output.
+- PLY, SPZ, and KSPLAT export with configurable destinations and source-image-based filenames.
 - A ComfyUI `IMAGE` output containing the initial mono view or side-by-side stereo pair captured directly from the browser viewer at the time of the run.
+- A native ComfyUI `SPLAT` output containing the generated Gaussian data for further processing with compatible 3D/Gaussian Splat nodes.
 
 ## Installation
 
@@ -40,6 +41,7 @@ The checkpoint is approximately 2.7 GB. It is not included in this repository.
 ### Requirements
 
 - A working ComfyUI installation with a CUDA-capable GPU and its supported PyTorch build.
+- A ComfyUI Core version that includes the native Gaussian `SPLAT` type and Gaussian Splat nodes.
 - NumPy (normally already present in ComfyUI).
 - `huggingface_hub` for downloading the checkpoint; it is listed in `requirements.txt`.
 
@@ -49,7 +51,7 @@ FP16 is the default precision and is recommended for a balance of visual quality
 
 An example ComfyUI workflow is provided at [`workflow/gaussian-stereo-workflow.json`](workflow/gaussian-stereo-workflow.json). Load it into ComfyUI to see how the model loader, image input, and stereo preview node are connected.
 
-The preview node currently processes one image per run (batch size 1). Its `IMAGE` output is captured from the browser viewer after the generated PLY is loaded, so the ComfyUI browser tab must remain open during execution. The output reflects the viewer settings at the time of that run; later interactive changes do not modify the already-returned image. Connect it to any ComfyUI image-processing or save node (including nodes that support WebP and quality settings).
+The preview node currently processes one image per run (batch size 1). Its `IMAGE` output is captured from the browser viewer after the generated scene is loaded (the viewer uses a PLY preview even when the exported file is SPZ or KSPLAT), so the ComfyUI browser tab must remain open during execution. The `IMAGE` output reflects the viewer settings at the time of that run; later interactive changes do not modify the already-returned image. Connect it to any ComfyUI image-processing or save node (including nodes that support WebP and quality settings). The separate `SPLAT` output exposes the Gaussian data itself and can be connected to compatible 3D/Gaussian Splat nodes; it is available whether or not file export is enabled.
 
 ## Node inputs
 
@@ -61,17 +63,22 @@ The preview node currently processes one image per run (batch size 1). Its `IMAG
 
 ### SHARP Gaussian Stereo Preview
 
-**Output:** `IMAGE` — the initial viewer composition (mono image or side-by-side stereo pair), captured from the same browser canvas composition used by Save to Disk and Copy to Clipboard.
+**Outputs:**
+- `IMAGE` — the initial viewer composition (mono image or side-by-side stereo pair), captured from the same browser canvas composition used by Save to Disk and Copy to Clipboard.
+- `SPLAT` — the generated Gaussian data in ComfyUI's native SPLAT format, ready to connect to compatible Gaussian Splat nodes (for example, further processing or conversion to other 3D file formats).
 
 | Input | Description |
 | --- | --- |
 | **model** | Connect the `model_config` output from **(Down)Load SHARP Model**. |
 | **image** | One ComfyUI `IMAGE` input. Batch size must be 1. |
-| **Save to Output** | When enabled (default), saves the generated PLY in `ComfyUI/output`. When disabled, uses `ComfyUI/temp` and applies the node-scoped cleanup described below. |
+| **save_to_output** | Enabled by default. Controls whether an exported Gaussian Splat file is written at all. Disable it to run SHARP and display the viewer/`IMAGE` output without saving an export file. The native `SPLAT` output is still returned. The viewer's internal temporary PLY is still created as needed. |
+| **format** | `ply` (default), `spz`, or `ksplat`. PLY stores the Gaussian attributes as floating-point values; SPZ and KSPLAT are more compact and quantize some attributes. |
+| **save_path** | Destination folder (used when `save_to_output` is enabled). Empty saves directly to `ComfyUI/output`; a relative path such as `renders/SHARP` is created inside `output`; a drive-qualified absolute path such as `D:\Renders\SHARP` is used as-is. |
+| **image_path** *(optional)* | A source image path or filename. The exported file uses its basename without the original extension. If omitted, the node keeps its automatically generated `gaussian_stereo_...` filename. |
 | **focal_length_mm** | SHARP camera focal length in millimeters. Default: `30.0`. This is used during 3D reconstruction and changes the geometry predicted by SHARP; changing it requires running the preview node again. |
 | **extrinsics** and **intrinsics** *(optional)* | Connect both to provide the source camera matrices. When supplied together, their camera parameters are used instead of the focal-length value above. |
 
-**Perceived Depth Scale** is an additional, viewer-side alternative for changing the visible depth in real time without running SHARP again. It does not replace or restrict `focal_length_mm`: use the focal-length input when you want SHARP to perform the camera-based reconstruction with a different focal length, then run the node again to generate a new PLY. Use Perceived Depth Scale when you want a quick visual adjustment of the already-generated scene.
+**Perceived Depth Scale** is an additional, viewer-side alternative for changing the visible depth in real time without running SHARP again. It does not replace or restrict `focal_length_mm`: use the focal-length input when you want SHARP to perform the camera-based reconstruction with a different focal length, then run the node again to export a newly reconstructed Gaussian scene. Use Perceived Depth Scale when you want a quick visual adjustment of the already-generated scene.
 
 ## Viewer controls
 
@@ -99,14 +106,21 @@ The advanced controls are arranged in two rows:
 
 Perceived Depth Scale is a viewer-side geometric adjustment for real-time changes. It does not rerun SHARP or change the model's predicted depth. It preserves the angular direction of Gaussian centers from the initial camera position while scaling their distance from that point. For a camera-based change to the reconstructed geometry, use the preview node's **focal_length_mm** input and run inference again; both controls are available for their different purposes.
 
-### Preview output and temporary-file cleanup
+### Export naming and temporary preview cleanup
 
-The **Save to Output** option on the preview node controls where the generated PLY is written:
+The **save_to_output** toggle controls whether the Gaussian Splat export is written. When disabled, the node still runs SHARP and creates the internal temporary PLY required by the browser viewer and `IMAGE` output, but does not create an exported PLY, SPZ, or KSPLAT file. The format and destination settings are ignored for file export while this toggle is disabled.
 
-- **Enabled:** the PLY is saved in ComfyUI's `output` directory and its filename and file size are shown below the viewer.
-- **Disabled:** the PLY is written to ComfyUI's `temp` directory; the metadata area remains blank.
+The **format** selector controls the exported file extension: `.ply`, `.spz`, or `.ksplat`. PLY stores the Gaussian attributes as floating-point values. SPZ and KSPLAT use ComfyUI Core's own Gaussian Splat serializers and are more compact, with quantization of some attributes. SHARP itself outputs degree-0 color only, so these formats do not discard higher-order SH data from this model.
 
-When **Save to Output** is disabled, a successful new inference removes the previous temporary PLY created by that same preview node. PLY files can be large, so this prevents repeated previews from accumulating large temporary files and unnecessarily expanding the `temp` directory. Cleanup is deliberately limited to that node's own tracked file: it does not clear ComfyUI's shared `temp` directory or remove files created by other nodes. If a new inference fails, the previous temporary PLY is left in place.
+When saving is enabled, the **save_path** field controls the destination folder:
+
+- Empty: save directly to ComfyUI's `output` directory.
+- Relative path: create and use that folder inside `output`, for example `renders/SHARP`.
+- Drive-qualified absolute path: save to that location, for example `D:\Renders\SHARP`.
+
+When **image_path** is connected or filled in, only its filename is used. For example, `D:\Images\portrait.png` produces `portrait.ply`, `portrait.spz`, or `portrait.ksplat`, depending on the selected format. If the name already exists, the node appends `_0001`, `_0002`, and so on. If `image_path` is empty, the existing automatically generated `gaussian_stereo_...` naming is retained.
+
+The browser viewer currently loads PLY. When saving is disabled, SPZ or KSPLAT is selected, or a PLY is saved outside ComfyUI's served folders, the node creates a temporary PLY only for the viewer and `IMAGE` capture. After a successful subsequent inference, the previous temporary preview PLY from that same node is removed. Cleanup is limited to files tracked by that node; it does not clear ComfyUI's shared `temp` directory or remove files created by other nodes. Exported files are not removed by this cleanup.
 
 ## Input guidance and model limitations
 
