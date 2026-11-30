@@ -71,10 +71,10 @@ The preview node currently processes one image per run (batch size 1). Its `IMAG
 | --- | --- |
 | **model** | Connect the `model_config` output from **(Down)Load SHARP Model**. |
 | **image** | One ComfyUI `IMAGE` input. Batch size must be 1. |
-| **save_to_output** | Enabled by default. Controls whether an exported Gaussian Splat file is written at all. Disable it to run SHARP and display the viewer/`IMAGE` output without saving an export file. The native `SPLAT` output is still returned. The viewer's internal temporary PLY is still created as needed. |
+| **save_to_output** | Disabled by default. Enable it to write an exported Gaussian Splat file. Disable it to run SHARP and display the viewer/`IMAGE` output without saving an export file. The native `SPLAT` output is still returned. The viewer's internal temporary PLY is still created as needed. |
 | **format** | `ply` (default), `spz`, or `ksplat`. PLY stores the Gaussian attributes as floating-point values; SPZ and KSPLAT are more compact and quantize some attributes. |
 | **save_path** | Destination folder (used when `save_to_output` is enabled). Empty saves directly to `ComfyUI/output`; a relative path such as `renders/SHARP` is created inside `output`; a drive-qualified absolute path such as `D:\Renders\SHARP` is used as-is. |
-| **image_path** *(optional)* | A source image path or filename. The exported file uses its basename without the original extension. If omitted, the node keeps its automatically generated `gaussian_stereo_...` filename. |
+| **image_path** *(optional)* | A source image path or filename. The exported file uses its basename without the original extension. If omitted, the node generates sequential names such as `gaussian_splat_00001.ply`, `gaussian_splat_00002.ply`, and so on. |
 | **focal_length_mm** | SHARP camera focal length in millimeters. Default: `30.0`. This is used during 3D reconstruction and changes the geometry predicted by SHARP; changing it requires running the preview node again. |
 | **extrinsics** and **intrinsics** *(optional)* | Connect both to provide the source camera matrices. When supplied together, their camera parameters are used instead of the focal-length value above. |
 
@@ -118,7 +118,7 @@ When saving is enabled, the **save_path** field controls the destination folder:
 - Relative path: create and use that folder inside `output`, for example `renders/SHARP`.
 - Drive-qualified absolute path: save to that location, for example `D:\Renders\SHARP`.
 
-When **image_path** is connected or filled in, only its filename is used. For example, `D:\Images\portrait.png` produces `portrait.ply`, `portrait.spz`, or `portrait.ksplat`, depending on the selected format. If the name already exists, the node appends `_0001`, `_0002`, and so on. If `image_path` is empty, the existing automatically generated `gaussian_stereo_...` naming is retained.
+When **image_path** is connected or filled in, only its filename is used. For example, `D:\Images\portrait.png` produces `portrait.ply`, `portrait.spz`, or `portrait.ksplat`, depending on the selected format. If the name already exists, the node appends `_0001`, `_0002`, and so on. If `image_path` is empty, the node uses sequential names such as `gaussian_splat_00001.ply`, `gaussian_splat_00002.ply`, and so on. The sequence is tracked independently for each extension, so existing `.spz` or `.ksplat` files do not affect PLY numbering, and vice versa.
 
 The browser viewer currently loads PLY. When saving is disabled, SPZ or KSPLAT is selected, or a PLY is saved outside ComfyUI's served folders, the node creates a temporary PLY only for the viewer and `IMAGE` capture. After a successful subsequent inference, the previous temporary preview PLY from that same node is removed. Cleanup is limited to files tracked by that node; it does not clear ComfyUI's shared `temp` directory or remove files created by other nodes. Exported files are not removed by this cleanup.
 
