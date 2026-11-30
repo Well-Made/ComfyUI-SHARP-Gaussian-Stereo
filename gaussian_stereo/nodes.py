@@ -219,7 +219,7 @@ class SharpGaussianStereoPreview(GaussianStereoPreview):
                     ),
                 }),
                 "save_to_output": ("BOOLEAN", {
-                    "default": True,
+                    "default": False,
                     "tooltip": "Save the exported Gaussian Splat file. Disable to run the preview without creating an export file.",
                 }),
                 "format": (["ply", "spz", "ksplat"], {
@@ -261,7 +261,7 @@ class SharpGaussianStereoPreview(GaussianStereoPreview):
     OUTPUT_NODE = True
 
     @classmethod
-    def IS_CHANGED(cls, model, image, focal_length_mm=30.0, save_to_output=True,
+    def IS_CHANGED(cls, model, image, focal_length_mm=30.0, save_to_output=False,
                    format="ply", save_path="", image_path="", extrinsics=None,
                    intrinsics=None, unique_id=None):
         return float("nan")
@@ -300,7 +300,7 @@ class SharpGaussianStereoPreview(GaussianStereoPreview):
             stem = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", stem).strip(" .")
             if stem:
                 return stem
-        return f"gaussian_stereo_{int(time.time() * 1000)}"
+        return None
 
     @staticmethod
     def _reserve_unique_path(directory, stem, extension):
@@ -316,6 +316,21 @@ class SharpGaussianStereoPreview(GaussianStereoPreview):
             os.close(descriptor)
             return candidate
         raise FileExistsError(f"Could not find an available filename for {stem}{suffix}")
+
+    @staticmethod
+    def _reserve_sequential_path(directory, prefix, extension):
+        """Atomically reserve the next numbered export filename."""
+        suffix = f".{extension.lstrip('.')}"
+        for index in range(1, 1_000_000):
+            filename = f"{prefix}_{index:05d}"
+            candidate = directory / f"{filename}{suffix}"
+            try:
+                descriptor = os.open(candidate, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            except FileExistsError:
+                continue
+            os.close(descriptor)
+            return candidate
+        raise FileExistsError(f"Could not find an available sequential filename for {prefix}{suffix}")
 
     @classmethod
     def _is_inside_comfy_roots(cls, path):
@@ -433,7 +448,7 @@ class SharpGaussianStereoPreview(GaussianStereoPreview):
         tensor = torch.from_numpy(array).to(dtype=torch.float32).div_(255.0)
         return tensor.unsqueeze(0)
 
-    def run(self, model, image, focal_length_mm=30.0, save_to_output=True,
+    def run(self, model, image, focal_length_mm=30.0, save_to_output=False,
             format="ply", save_path="", image_path="", extrinsics=None,
             intrinsics=None, unique_id=None):
         if getattr(image, "ndim", None) != 4:
@@ -462,7 +477,12 @@ class SharpGaussianStereoPreview(GaussianStereoPreview):
         if save_export:
             output_directory = self._resolve_save_directory(save_path)
             output_stem = self._source_stem(image_path)
-            output_path = self._reserve_unique_path(output_directory, output_stem, format_name)
+            if output_stem is None:
+                output_path = self._reserve_sequential_path(
+                    output_directory, "gaussian_splat", format_name
+                )
+            else:
+                output_path = self._reserve_unique_path(output_directory, output_stem, format_name)
         run_id = uuid.uuid4().hex
         capture_event = threading.Event()
         pending = {"event": capture_event, "image_bytes": None, "error": None}
