@@ -1714,6 +1714,14 @@ uniform vec2 viewport;
 
 uniform bool useDepthFade;
 uniform float depthFade;
+uniform vec3 referenceDepthOrigin;
+uniform vec3 referenceDepthDirection;
+uniform float referenceDepthTarget;
+uniform float referenceDepthLowerWidth;
+uniform float referenceDepthUpperWidth;
+uniform float referenceDepthStrength;
+uniform vec3 referenceDepthHighlightColor;
+uniform bool referenceDepthHighlightAll;
 
 in vec2 position;
 in int index;
@@ -1787,6 +1795,25 @@ void main () {
     vec4 color = vec4((cov.w) & 0xffu, (cov.w >> 8) & 0xffu, (cov.w >> 16) & 0xffu, (cov.w >> 24) & 0xffu) / 255.0;
     vColor = colorTransform * color;
 
+    if (referenceDepthStrength > 0.0) {
+        float highlightAmount = referenceDepthStrength;
+        if (!referenceDepthHighlightAll) {
+            vec4 worldCenter = transform * vec4(uintBitsToFloat(cen.xyz), 1);
+            float worldDepth = dot(worldCenter.xyz - referenceDepthOrigin, referenceDepthDirection);
+            float depthOffset = worldDepth - referenceDepthTarget;
+            float sideWidth = depthOffset < 0.0 ? referenceDepthLowerWidth
+                : depthOffset > 0.0 ? referenceDepthUpperWidth
+                : max(referenceDepthLowerWidth, referenceDepthUpperWidth);
+            float depthDistance = abs(depthOffset);
+            float highlightMask = sideWidth > 0.0
+                ? 1.0 - smoothstep(sideWidth * 0.55, sideWidth, depthDistance)
+                : 0.0;
+            highlightAmount *= highlightMask;
+        }
+        vColor.rgb = mix(vColor.rgb, referenceDepthHighlightColor, highlightAmount * 0.82);
+        vColor.rgb *= 1.0 + highlightAmount * 0.25;
+    }
+
     vPosition = position;
     vSize = length(majorAxis);
     vSelected = selected;
@@ -1853,6 +1880,8 @@ void main () {
       super(t, n), this._outlineThickness = 10, this._outlineColor = new dt(255, 165, 0, 255), this._renderData = null, this._depthIndex = new Uint32Array(), this._splatTexture = null, this._worker = null;
       const i = t.canvas, e = t.gl;
       let A, o, s, r, Q, I, d, a, U, F, g, B, C, c, p, u, S, W, Z;
+      let referenceDepthOriginLocation, referenceDepthDirectionLocation;
+      let referenceDepthTargetLocation, referenceDepthLowerWidthLocation, referenceDepthUpperWidthLocation, referenceDepthStrengthLocation, referenceDepthHighlightColorLocation, referenceDepthHighlightAllLocation;
       this._resize = () => {
         this._camera && (this._camera.data.setSize(i.width, i.height), this._camera.update(), A = e.getUniformLocation(this.program, "projection"), e.uniformMatrix4fv(A, false, this._camera.data.projectionMatrix.buffer), o = e.getUniformLocation(this.program, "viewport"), e.uniform2fv(o, new Float32Array([i.width, i.height])));
       };
@@ -1872,7 +1901,7 @@ void main () {
         this._resize(), this._scene.addEventListener("objectAdded", f), this._scene.addEventListener("objectRemoved", H);
         for (const V of this._scene.objects)
           V instanceof X && V.addEventListener("objectChanged", L);
-        this._renderData = new Ut(this._scene), s = e.getUniformLocation(this.program, "focal"), e.uniform2fv(s, new Float32Array([this._camera.data.fx, this._camera.data.fy])), r = e.getUniformLocation(this.program, "view"), e.uniformMatrix4fv(r, false, this._camera.data.viewMatrix.buffer), F = e.getUniformLocation(this.program, "outlineThickness"), e.uniform1f(F, this.outlineThickness), g = e.getUniformLocation(this.program, "outlineColor"), e.uniform4fv(g, new Float32Array(this.outlineColor.flatNorm())), this._splatTexture = e.createTexture(), Q = e.getUniformLocation(this.program, "u_texture"), e.uniform1i(Q, 0), c = e.createTexture(), I = e.getUniformLocation(this.program, "u_transforms"), e.uniform1i(I, 1), p = e.createTexture(), d = e.getUniformLocation(this.program, "u_transformIndices"), e.uniform1i(d, 2), u = e.createTexture(), a = e.getUniformLocation(this.program, "u_colorTransforms"), e.uniform1i(a, 3), S = e.createTexture(), U = e.getUniformLocation(
+        this._renderData = new Ut(this._scene), s = e.getUniformLocation(this.program, "focal"), e.uniform2fv(s, new Float32Array([this._camera.data.fx, this._camera.data.fy])), r = e.getUniformLocation(this.program, "view"), e.uniformMatrix4fv(r, false, this._camera.data.viewMatrix.buffer), F = e.getUniformLocation(this.program, "outlineThickness"), e.uniform1f(F, this.outlineThickness), g = e.getUniformLocation(this.program, "outlineColor"), e.uniform4fv(g, new Float32Array(this.outlineColor.flatNorm())), referenceDepthOriginLocation = e.getUniformLocation(this.program, "referenceDepthOrigin"), e.uniform3fv(referenceDepthOriginLocation, new Float32Array([0, 0, 0])), referenceDepthDirectionLocation = e.getUniformLocation(this.program, "referenceDepthDirection"), e.uniform3fv(referenceDepthDirectionLocation, new Float32Array([0, 0, 1])), referenceDepthTargetLocation = e.getUniformLocation(this.program, "referenceDepthTarget"), e.uniform1f(referenceDepthTargetLocation, 0), referenceDepthLowerWidthLocation = e.getUniformLocation(this.program, "referenceDepthLowerWidth"), e.uniform1f(referenceDepthLowerWidthLocation, 0), referenceDepthUpperWidthLocation = e.getUniformLocation(this.program, "referenceDepthUpperWidth"), e.uniform1f(referenceDepthUpperWidthLocation, 0), referenceDepthStrengthLocation = e.getUniformLocation(this.program, "referenceDepthStrength"), e.uniform1f(referenceDepthStrengthLocation, 0), referenceDepthHighlightColorLocation = e.getUniformLocation(this.program, "referenceDepthHighlightColor"), e.uniform3fv(referenceDepthHighlightColorLocation, new Float32Array([0.2, 0.88, 1])), referenceDepthHighlightAllLocation = e.getUniformLocation(this.program, "referenceDepthHighlightAll"), e.uniform1i(referenceDepthHighlightAllLocation, 0), this._splatTexture = e.createTexture(), Q = e.getUniformLocation(this.program, "u_texture"), e.uniform1i(Q, 0), c = e.createTexture(), I = e.getUniformLocation(this.program, "u_transforms"), e.uniform1i(I, 1), p = e.createTexture(), d = e.getUniformLocation(this.program, "u_transformIndices"), e.uniform1i(d, 2), u = e.createTexture(), a = e.getUniformLocation(this.program, "u_colorTransforms"), e.uniform1i(a, 3), S = e.createTexture(), U = e.getUniformLocation(
           this.program,
           "u_colorTransformIndices"
         ), e.uniform1i(U, 4), W = e.createBuffer(), e.bindBuffer(e.ARRAY_BUFFER, W), e.bufferData(e.ARRAY_BUFFER, new Float32Array([-2, -2, 2, -2, 2, 2, -2, 2]), e.STATIC_DRAW), B = e.getAttribLocation(this.program, "position"), e.enableVertexAttribArray(B), e.vertexAttribPointer(B, 2, e.FLOAT, false, 0, 0), Z = e.createBuffer(), C = e.getAttribLocation(this.program, "index"), e.enableVertexAttribArray(C), e.bindBuffer(e.ARRAY_BUFFER, Z), k();
@@ -1973,6 +2002,18 @@ void main () {
         this._outlineThickness = V, this._initialized && e.uniform1f(F, V);
       }, this._setOutlineColor = (V) => {
         this._outlineColor = V, this._initialized && e.uniform4fv(g, new Float32Array(V.flatNorm()));
+      };
+      this.setReferenceDepthHighlight = (depth, origin, direction, lowerWidth, upperWidth, strength, highlightColor, highlightAll = false) => {
+        if (!this._initialized) return;
+        e.useProgram(this.program);
+        e.uniform3fv(referenceDepthOriginLocation, origin);
+        e.uniform3fv(referenceDepthDirectionLocation, direction);
+        e.uniform1f(referenceDepthTargetLocation, Number.isFinite(depth) ? depth : 0);
+        e.uniform1f(referenceDepthLowerWidthLocation, Number.isFinite(lowerWidth) ? lowerWidth : 0);
+        e.uniform1f(referenceDepthUpperWidthLocation, Number.isFinite(upperWidth) ? upperWidth : 0);
+        e.uniform1f(referenceDepthStrengthLocation, Number.isFinite(strength) ? Math.max(0, Math.min(1, strength)) : 0);
+        e.uniform3fv(referenceDepthHighlightColorLocation, highlightColor || new Float32Array([0.2, 0.88, 1]));
+        e.uniform1i(referenceDepthHighlightAllLocation, highlightAll ? 1 : 0);
       };
     }
     get renderData() {
