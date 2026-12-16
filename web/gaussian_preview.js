@@ -36,11 +36,14 @@ app.registerExtension({
                         // Original layout: keep the user's save/disable choice.
                         if (values.length === 2) values.push('ply', '');
                     } else if (values.length >= 2 && typeof values[1] === 'string') {
-                        // Export layout: insert the new toggle without shifting the
+                        // Export layout: insert the save toggle without shifting the
                         // existing format, path, or optional image_path values.
                         values.splice(1, 0, true);
-                        info = { ...info, widgets_values: values };
                     }
+                    // New first widget: Use SPLAT as input. Existing workflows default
+                    // to the original IMAGE + SHARP path.
+                    if (typeof values[0] !== 'boolean') values.unshift(false);
+                    info = { ...info, widgets_values: values };
                 }
                 return onConfigure?.apply(this, [info]);
             };
@@ -107,6 +110,7 @@ app.registerExtension({
                 let pendingCaptureRequest = null;
                 let pendingCaptureRunId = null;
                 let pendingCapturePlyPath = null;
+                let pendingStatusMessage = null;
                 let lastPreloadedPlyPath = null;
 
                 function makeViewUrl(filename) {
@@ -134,14 +138,25 @@ app.registerExtension({
                         filename: request.filename || request.ply_file,
                         extrinsics: request.extrinsics || null,
                         intrinsics: request.intrinsics || null,
+                        average_color: request.average_color || null,
                         timestamp: Date.now()
                     }, '*');
                     pendingCaptureRequest = null;
                 }
 
+                function sendStatusMessage(message) {
+                    if (!iframeLoaded || !iframe.contentWindow) return;
+                    iframe.contentWindow.postMessage({
+                        type: 'SHOW_STATUS_MESSAGE',
+                        message: String(message || '')
+                    }, '*');
+                    pendingStatusMessage = null;
+                }
+
                 iframe.addEventListener('load', () => {
                     iframeLoaded = true;
                     if (pendingCaptureRequest) sendCaptureLoadRequest(pendingCaptureRequest);
+                    else if (pendingStatusMessage) sendStatusMessage(pendingStatusMessage);
                 });
 
                 // The backend emits this event after SHARP has written the PLY used by the viewer.
@@ -155,9 +170,18 @@ app.registerExtension({
                 };
                 api.addEventListener('sharp_gaussian_capture_request', captureRequestListener);
                 this._sharpGaussianCaptureRequestListener = captureRequestListener;
+                const statusRequestListener = (event) => {
+                    const request = event?.detail || event;
+                    if (!request || String(request.node_id) !== String(this.id)) return;
+                    pendingStatusMessage = request.message || '';
+                    if (iframeLoaded) sendStatusMessage(pendingStatusMessage);
+                };
+                api.addEventListener('sharp_gaussian_status_request', statusRequestListener);
+                this._sharpGaussianStatusRequestListener = statusRequestListener;
                 const onRemoved = this.onRemoved;
                 this.onRemoved = function() {
                     api.removeEventListener('sharp_gaussian_capture_request', captureRequestListener);
+                    api.removeEventListener('sharp_gaussian_status_request', statusRequestListener);
                     onRemoved?.apply(this, arguments);
                 };
 
@@ -287,6 +311,11 @@ app.registerExtension({
                 this.onExecuted = function(message) {
                     console.log("[Gaussian Stereo] onExecuted called with:", message);
                     onExecuted?.apply(this, arguments);
+
+                    if (message?.status_message && message.status_message[0]) {
+                        infoPanel.textContent = message.status_message[0];
+                        return;
+                    }
 
                     // Check for errors
                     if (message?.error && message.error[0]) {

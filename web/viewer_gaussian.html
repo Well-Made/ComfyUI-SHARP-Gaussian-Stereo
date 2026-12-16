@@ -23,6 +23,9 @@
             width: 100%; height: 100%; display: flex; gap: 1px;
             background: #333; overflow: hidden;
         }
+        /* Reserve one extra pixel for the divider so both stereo panes retain
+           the full half-width instead of shrinking to make room for the gap. */
+        #stereoPanes:not(.mono-mode) { width: calc(100% + 1px); }
         .stereo-pane {
             position: relative; flex: 1 1 50%; min-width: 0; min-height: 0;
             overflow: hidden; background: var(--viewer-background-color, #1c1c1c);
@@ -36,12 +39,53 @@
             text-align: center; color: #ff6b6b; padding: 20px; max-width: 80%;
         }
         .error.hidden { display: none; }
-
-        #controlsBar {
-            display: flex; flex-direction: column; justify-content: center; align-items: stretch;
-            gap: 5px; padding: 7px 10px; border-top: 1px solid #333; flex: 0 0 auto;
-            color: #aaa; font-size: 11px; min-width: 0;
+        #statusMessage {
+            position: absolute; z-index: 20; inset: 0; display: flex;
+            align-items: center; justify-content: center; padding: 28px;
+            text-align: center; color: #ddd; font-size: 15px; line-height: 1.5;
+            background: rgba(18, 18, 18, 0.88); pointer-events: none;
         }
+        #statusMessage.hidden { display: none; }
+
+        #controlsDock {
+            position: relative; display: flex; flex-direction: column;
+            flex: 0 0 auto; width: 100%; height: var(--controls-handle-height, 25px);
+            overflow: hidden; background: #1a1a1a;
+            transition: height 280ms cubic-bezier(0.22, 1, 0.36, 1);
+            --controls-handle-height: 12.5px;
+        }
+        #controlsDock.expanded { height: var(--controls-expanded-height, 200px); }
+        #controlsBar {
+            position: relative; flex: 0 0 auto; min-height: 0; min-width: 0;
+            overflow: hidden;
+            display: flex; flex-direction: column; justify-content: flex-start; align-items: stretch;
+            gap: 0; padding: 0; border-top: 0;
+            color: #aaa; font-size: 11px;
+        }
+        #controlsContent {
+            display: flex; flex: 0 0 auto; min-height: 0; min-width: 0;
+            flex-direction: column; justify-content: center; align-items: stretch;
+            gap: 5px; padding: 7px 10px; overflow: hidden;
+        }
+        .controls-handle-row {
+            flex: 0 0 var(--controls-handle-height, 25px);
+            min-height: var(--controls-handle-height, 25px);
+            height: var(--controls-handle-height, 25px);
+            padding: 0; gap: 0; justify-content: center;
+        }
+        #controlsHandle {
+            position: relative; align-self: stretch; flex: 0 0 46px;
+            width: 46px; height: var(--controls-handle-height); display: flex;
+            align-items: center; justify-content: center;
+            color: #ddd; background: #343434; border: 1px solid #555;
+            border-bottom: 0; border-radius: 4px 4px 0 0;
+            cursor: pointer; user-select: none; z-index: 2;
+            font: 11px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+        }
+        #controlsHandle:hover { background: #454545; }
+        #controlsHandle:focus-visible { outline: 2px solid #69bde0; outline-offset: -2px; }
+        #controlsHandle svg { width: 8px; height: 8px; transition: transform 280ms ease; }
+        #controlsDock:not(.expanded) #controlsHandle svg { transform: rotate(180deg); }
         .control-row {
             display: flex; align-items: center; justify-content: center; gap: 12px;
             width: 100%; min-width: 0; min-height: 23px; flex-wrap: nowrap;
@@ -68,25 +112,54 @@
             color: #888; font-size: 10px; letter-spacing: 0.04em;
             text-transform: uppercase; text-align: left;
         }
-        .advanced-control-row {
+        .advanced-control-row:not(.advanced-top-row) {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) minmax(180px, 300px) 118px auto;
+            align-items: center; column-gap: 10px;
+            width: 100%; min-width: 0;
+        }
+        .advanced-top-row {
+            display: flex; align-items: center; width: 100%; min-width: 0;
+            gap: 10px;
+        }
+        .advanced-top-row > .advanced-half,
+        .advanced-top-row > .background-color-control,
+        .advanced-top-row > .highlight-color-control {
+            flex: 1 1 33.333%; min-width: 0; justify-content: center;
+        }
+        .advanced-slider-label {
+            justify-self: end; text-align: right; white-space: nowrap;
+        }
+        .advanced-slider-center {
             display: flex; align-items: center; justify-content: center;
-            gap: 0; width: 100%; min-width: 0; flex-wrap: nowrap;
+            width: 100%; min-width: 0;
         }
+        .advanced-slider-value {
+            width: 118px; min-width: 118px; box-sizing: border-box;
+            justify-self: stretch; text-align: right; padding-right: 3px;
+            color: #aaa; font: 10px monospace; white-space: nowrap;
+            font-variant-numeric: tabular-nums;
+        }
+        .advanced-slider-center input[type="range"] {
+            flex: 1 1 auto; width: 100%; min-width: 50px; max-width: 300px;
+        }
+        .advanced-slider-reset { justify-self: start; }
         .advanced-half {
-            flex: 1 1 33.333%; min-width: 0; justify-content: center;
+            flex: 1 1 50%; min-width: 0; justify-content: center;
         }
-        .mouse-button-control, .size-control, .background-color-control { min-height: 24px; }
-        .depth-control {
-            flex: 1 1 100%; justify-content: center; min-width: 0;
+        .mouse-button-control, .background-color-control, .highlight-color-control { min-height: 24px; }
+        .size-control, .depth-control, .fov-control, .dolly-control {
+            display: contents;
         }
-        .advanced-depth-row, .advanced-fov-row { padding-top: 2px; }
-        .depth-control input[type="range"], .fov-control input[type="range"] { width: min(300px, 42vw); }
-        .fov-control { flex: 1 1 100%; justify-content: center; min-width: 0; }
-        #fovAdjustmentValue { min-width: 100px; color: #aaa; font: 10px monospace; text-align: center; }
+        .advanced-depth-row, .advanced-fov-row, .advanced-dolly-row,
+        .advanced-size-row { padding-top: 2px; }
+        #gaussianScaleDisplay, #depthScaleValue, #fovAdjustmentValue,
+        #dollyReferenceValue, #dollyZoomValue { display: block; }
         .background-color-control {
-            flex: 1 1 33.333%; min-width: 0; justify-content: center;
+            flex: 1 1 50%; min-width: 0; justify-content: center;
         }
-        .background-color-control input[type="color"] {
+        .background-color-control input[type="color"],
+        .highlight-color-control input[type="color"] {
             width: 30px; height: 22px; padding: 1px; border: 1px solid #555;
             border-radius: 3px; background: #333; cursor: pointer;
         }
@@ -104,7 +177,7 @@
         #stereoValue, #depthScaleValue {
             min-width: 48px; color: #aaa; font: 10px monospace; text-align: center;
         }
-        #depthScaleValue { min-width: 58px; }
+
         #controlsBar button {
             background: #444; border: none; color: #fff; padding: 4px 10px;
             border-radius: 3px; cursor: pointer; font-size: 11px; white-space: nowrap;
@@ -112,9 +185,16 @@
         #controlsBar button:hover { background: #555; }
         .scale-control { display: flex; align-items: center; gap: 6px; min-width: 0; }
         .scale-control label { white-space: nowrap; }
-        .scale-control input[type="number"] {
-            width: 60px; background: #333; border: 1px solid #555; color: #fff;
-            font-size: 11px; padding: 4px 6px; border-radius: 3px;
+        .scale-control input[type="range"] {
+            width: min(300px, 42vw); min-width: 50px; max-width: 300px; flex: 1 1 300px;
+            accent-color: #69bde0; cursor: pointer;
+        }
+        /* Keep the two legacy value elements aligned with the dedicated value column. */
+        #gaussianScaleDisplay, #depthScaleValue {
+            display: block; width: 118px; min-width: 118px; box-sizing: border-box;
+            justify-self: stretch; text-align: right; padding-right: 3px;
+            color: #aaa; font: 10px monospace; white-space: nowrap;
+            font-variant-numeric: tabular-nums;
         }
         #stereoPanes.mono-mode .stereo-pane:first-child { flex: 1 1 100%; }
         #stereoPanes.mono-mode .stereo-pane:last-child { display: none; }
@@ -124,14 +204,20 @@
             .control-row { gap: 6px; }
             .control-group { gap: 4px; }
             .advanced-half { gap: 5px; }
-            .advanced-depth-row .depth-control { gap: 6px; }
-            .depth-control input[type="range"] { min-width: 36px; width: 42vw; }
+            .advanced-control-row:not(.advanced-top-row) { grid-template-columns: minmax(104px, 1fr) minmax(100px, 42vw) 118px auto; column-gap: 6px; }
+            .advanced-top-row { gap: 6px; }
+            .advanced-top-row > .advanced-half,
+            .advanced-top-row > .background-color-control,
+            .advanced-top-row > .highlight-color-control { gap: 4px; }
+            .advanced-slider-value { width: 118px; min-width: 118px; padding-right: 3px; }
+            .advanced-slider-center input[type="range"] { min-width: 36px; }
             #controlsBar button { padding: 4px 6px; }
         }
     </style>
 </head>
 <body>
     <div id="viewerContainer">
+        <div id="statusMessage" class="hidden"></div>
         <div id="stereoPanes" class="stereo-panes">
             <div id="leftPane" class="stereo-pane">
                 <canvas id="canvasLeft"></canvas>
@@ -145,7 +231,14 @@
 
     </div>
 
+    <div id="controlsDock" class="expanded">
     <div id="controlsBar">
+        <div class="control-row controls-handle-row">
+            <button id="controlsHandle" type="button" aria-label="Hide controls" aria-expanded="true" aria-controls="controlsContent" title="Hide controls">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 6l5 5 5-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+        </div>
+        <div id="controlsContent"> 
         <div class="control-row">
             <div class="control-group view-mode-control">
                 <label for="viewMode">Enable Stereo Preview</label>
@@ -178,39 +271,66 @@
         </div>
 
         <div id="advancedSettings">
-            <div id="advancedSettingsTitle">Advanced Settings</div>
+            <div id="advancedSettingsTitle">Advanced Controls (Experimental)</div>
             <div class="advanced-control-row advanced-top-row">
                 <div class="control-group advanced-half mouse-button-control">
                     <label for="swapMouseButtons" title="Swap the actions assigned to the left and right mouse buttons">Swap Mouse Buttons</label>
                     <input type="checkbox" id="swapMouseButtons">
                 </div>
-                <div class="control-group advanced-half size-control">
-                    <div class="scale-control">
-                        <label for="gaussianScaleValue" title="Adjusts rendered Gaussian size without changing scene depth or camera position">Splat Size Scale:</label>
-                        <input type="number" id="gaussianScaleValue" min="0.01" max="100" step="0.1" value="1.0" title="Gaussian splat size multiplier">
-                    </div>
-                </div>
                 <div class="control-group background-color-control">
                     <label for="backgroundColorInput">Background color:</label>
                     <input type="color" id="backgroundColorInput" value="#1c1c1c" title="Choose the background color for transparent areas">
+                    <label for="backgroundAutoInput" title="Automatically use the average color of the source image">Auto</label>
+                    <input type="checkbox" id="backgroundAutoInput" checked>
+                </div>
+                <div class="control-group highlight-color-control">
+                    <label for="highlightColorInput">Highlight Color:</label>
+                    <input type="color" id="highlightColorInput" value="#33e0ff" title="Choose the Reference Depth highlight color">
                 </div>
             </div>
-            <div class="advanced-control-row advanced-depth-row">
-                <div class="control-group depth-control" title="Adjust perceived scene depth: values below 1 reduce it; values above 1 increase it">
-                    <label for="depthScaleSlider">Perceived Depth Scale:</label>
-                    <input type="range" id="depthScaleSlider" min="0.1" max="3" step="0.01" value="1">
-                    <span id="depthScaleValue">1.00×</span>
-                    <button id="resetDepthScale" title="Reset Perceived Depth Scale to 1.00×">Reset</button>
+            <div class="advanced-control-row advanced-size-row" title="Adjusts rendered Gaussian size without changing scene depth or camera position">
+                <label class="advanced-slider-label" for="gaussianScaleValue">Splat Size Scale:</label>
+                <div class="advanced-slider-center">
+                    <input type="range" id="gaussianScaleValue" min="0.1" max="2" step="0.1" value="1" title="Gaussian splat size multiplier">
                 </div>
+                <span class="advanced-slider-value" id="gaussianScaleDisplay">1.0×</span>
+                <button class="advanced-slider-reset" id="resetGaussianScale" type="button" title="Reset Splat Size Scale to 1.0×">Reset</button>
+            </div>
+            <div class="advanced-control-row advanced-depth-row" title="Adjust perceived scene depth: values below 1 reduce it; values above 1 increase it">
+                <label class="advanced-slider-label" for="depthScaleSlider">Perceived Depth Scale:</label>
+                <div class="advanced-slider-center">
+                    <input type="range" id="depthScaleSlider" min="0.1" max="3" step="0.01" value="1">
+                </div>
+                <span class="advanced-slider-value" id="depthScaleValue">1.00×</span>
+                <button class="advanced-slider-reset" id="resetDepthScale" title="Reset Perceived Depth Scale to 1.00×">Reset</button>
+            </div>
+            <div class="advanced-control-row advanced-dolly-row">
+                <label class="advanced-slider-label" for="dollyReferenceSlider">Reference Depth:</label>
+                <div class="advanced-slider-center" title="Selects the reference depth from the loaded Gaussian depth distribution. The percentile is calculated once after loading. Default: 50 (P50).">
+                    <input type="range" id="dollyReferenceSlider" min="0" max="100" step="1" value="50" disabled>
+                </div>
+                <span class="advanced-slider-value" id="dollyReferenceValue">P50 · —</span>
+                <button class="advanced-slider-reset" id="resetDollyReference" type="button" title="Reset Reference Depth to P50">Reset</button>
+            </div>
+            <div class="advanced-control-row advanced-dolly-row">
+                <label class="advanced-slider-label" for="dollyZoomSlider">Dolly Zoom:</label>
+                <div class="advanced-slider-center" title="Moves the camera forward or backward while adjusting the field of view to keep the selected reference depth approximately the same apparent size. Positive values push in; negative values pull back.">
+                    <input type="range" id="dollyZoomSlider" min="-100" max="100" step="1" value="0" disabled>
+                </div>
+                <span class="advanced-slider-value" id="dollyZoomValue">0%</span>
+                <button class="advanced-slider-reset" id="resetDollyZoom" type="button" title="Reset Dolly Zoom to 0%">Reset</button>
             </div>
             <div class="advanced-control-row advanced-fov-row">
-                <div class="control-group fov-control" title="Adjust the vertical field of view relative to the source scene's original FOV">
-                    <label for="fovAdjustmentSlider">FOV Adjustment:</label>
+                <label class="advanced-slider-label" for="fovAdjustmentSlider">FOV Adjustment:</label>
+                <div class="advanced-slider-center" title="Adjusts the vertical field of view relative to the source scene's original FOV. This adjustment is combined with Dolly Zoom.">
                     <input type="range" id="fovAdjustmentSlider" min="-30" max="30" step="1" value="0">
-                    <span id="fovAdjustmentValue">0°</span>
                 </div>
+                <span class="advanced-slider-value" id="fovAdjustmentValue">0°</span>
+                <button class="advanced-slider-reset" id="resetFovAdjustment" type="button" title="Reset FOV Adjustment to 0°">Reset</button>
             </div>
         </div>
+        </div>
+    </div>
     </div>
 
     <!-- Load bundled gsplat.js -->
@@ -232,23 +352,97 @@
         const viewMode = document.getElementById('viewMode');
         const stereoPanes = document.getElementById('stereoPanes');
         const errorEl = document.getElementById('error');
+        const statusMessageEl = document.getElementById('statusMessage');
         const backgroundColorInput = document.getElementById('backgroundColorInput');
+        const backgroundAutoInput = document.getElementById('backgroundAutoInput');
+        const highlightColorInput = document.getElementById('highlightColorInput');
+
+        // Collapsible control dock. The handle remains visible in both states.
+        const controlsDock = document.getElementById('controlsDock');
+        const controlsBar = document.getElementById('controlsBar');
+        const controlsContent = document.getElementById('controlsContent');
+        const controlsHandle = document.getElementById('controlsHandle');
+        const CONTROLS_HANDLE_HEIGHT = 12.5;
+
+        function updateControlsDockHeight() {
+            if (!controlsDock || !controlsBar) return;
+            const expandedHeight = Math.ceil(controlsBar.scrollHeight);
+            controlsDock.style.setProperty('--controls-expanded-height', `${expandedHeight}px`);
+            controlsDock.style.setProperty('--controls-handle-height', `${CONTROLS_HANDLE_HEIGHT}px`);
+            if (controlsDock.classList.contains('expanded')) {
+                controlsDock.style.height = `${expandedHeight}px`;
+            }
+        }
+
+        function setControlsExpanded(expanded) {
+            if (!controlsDock || !controlsHandle) return;
+            controlsDock.classList.toggle('expanded', expanded);
+            controlsContent.inert = !expanded;
+            controlsHandle.setAttribute('aria-expanded', String(expanded));
+            controlsHandle.title = expanded ? 'Hide controls' : 'Show controls';
+            controlsHandle.setAttribute('aria-label', expanded ? 'Hide controls' : 'Show controls');
+            controlsDock.style.height = expanded
+                ? `${Math.ceil(controlsBar.scrollHeight)}px`
+                : `${CONTROLS_HANDLE_HEIGHT}px`;
+            // Let the viewer resize after the dock's layout transition completes.
+            window.dispatchEvent(new Event('resize'));
+        }
+
+        controlsHandle?.addEventListener('click', () => {
+            setControlsExpanded(!controlsDock.classList.contains('expanded'));
+        });
+        controlsDock?.addEventListener('transitionend', (event) => {
+            if (event.propertyName === 'height') {
+                window.dispatchEvent(new Event('resize'));
+            }
+        });
+
+        if (controlsBar && controlsDock) {
+            const controlsResizeObserver = new ResizeObserver(() => {
+                updateControlsDockHeight();
+            });
+            controlsResizeObserver.observe(controlsBar);
+            updateControlsDockHeight();
+            window.addEventListener('resize', updateControlsDockHeight);
+        }
         const DEFAULT_BACKGROUND_COLOR = '#1c1c1c';
         const BACKGROUND_COLOR_STORAGE_KEY = 'comfyui-sharp-gaussian-stereo.backgroundColor';
-        let currentBackgroundColor = DEFAULT_BACKGROUND_COLOR;
+        const BACKGROUND_AUTO_STORAGE_KEY = 'comfyui-sharp-gaussian-stereo.backgroundAuto';
+        const DEFAULT_HIGHLIGHT_COLOR = '#33e0ff';
+        const HIGHLIGHT_COLOR_STORAGE_KEY = 'comfyui-sharp-gaussian-stereo.highlightColor';
+        let currentHighlightColor = DEFAULT_HIGHLIGHT_COLOR;
 
-        function setBackgroundColor(value, persist = true) {
+        function setHighlightColor(value, persist = false) {
+            currentHighlightColor = /^#[0-9a-f]{6}$/i.test(value) ? value : DEFAULT_HIGHLIGHT_COLOR;
+            highlightColorInput.value = currentHighlightColor;
+            if (persist) {
+                try { localStorage.setItem(HIGHLIGHT_COLOR_STORAGE_KEY, currentHighlightColor); }
+                catch (error) { console.warn('[GaussianViewer] Could not save highlight color:', error); }
+            }
+        }
+
+        function getHighlightColorRGB() {
+            return new Float32Array([1, 3, 5].map((offset) =>
+                parseInt(currentHighlightColor.slice(offset, offset + 2), 16) / 255
+            ));
+        }
+        let currentBackgroundColor = DEFAULT_BACKGROUND_COLOR;
+        let manualBackgroundColor = DEFAULT_BACKGROUND_COLOR;
+        let latestAutoBackgroundColor = null;
+
+        function setBackgroundColor(value, persistManual = false) {
             const color = /^#[0-9a-f]{6}$/i.test(value) ? value : DEFAULT_BACKGROUND_COLOR;
             currentBackgroundColor = color;
             backgroundColorInput.value = color;
             document.documentElement.style.setProperty('--viewer-background-color', color);
             // gsplat.js assigns its own opaque CSS background to each canvas
-            // during renderer construction. Keep the actual canvas transparent
-            // to the selected pane color by updating the canvas backgrounds too.
+            // during renderer construction. Keep the actual canvas backgrounds
+            // synchronized with the selected pane color.
             canvas.style.backgroundColor = color;
             canvasRight.style.backgroundColor = color;
 
-            if (persist) {
+            if (persistManual) {
+                manualBackgroundColor = color;
                 try {
                     localStorage.setItem(BACKGROUND_COLOR_STORAGE_KEY, color);
                 } catch (error) {
@@ -257,20 +451,74 @@
             }
         }
 
-        function restoreBackgroundColor() {
+        function colorFromAverageRGB(rgb) {
+            if (!Array.isArray(rgb) || rgb.length < 3 || !rgb.slice(0, 3).every(Number.isFinite)) {
+                return null;
+            }
+            return '#' + rgb.slice(0, 3).map((component) => {
+                const channel = Math.round(Math.max(0, Math.min(1, component)) * 255);
+                return channel.toString(16).padStart(2, '0');
+            }).join('');
+        }
+
+        function setAutoBackground(enabled, persist = true) {
+            backgroundAutoInput.checked = Boolean(enabled);
+            backgroundColorInput.disabled = backgroundAutoInput.checked;
+            if (backgroundAutoInput.checked) {
+                if (latestAutoBackgroundColor) setBackgroundColor(latestAutoBackgroundColor, false);
+            } else {
+                setBackgroundColor(manualBackgroundColor, false);
+            }
+            if (persist) {
+                try {
+                    localStorage.setItem(BACKGROUND_AUTO_STORAGE_KEY, String(backgroundAutoInput.checked));
+                } catch (error) {
+                    console.warn('[GaussianViewer] Could not save automatic background preference:', error);
+                }
+            }
+        }
+
+        function updateAutomaticBackground(averageRGB) {
+            latestAutoBackgroundColor = colorFromAverageRGB(averageRGB);
+            if (backgroundAutoInput.checked) {
+                setBackgroundColor(latestAutoBackgroundColor || manualBackgroundColor, false);
+                if (latestAutoBackgroundColor) {
+                    console.log('[GaussianViewer] Automatic background color:', latestAutoBackgroundColor);
+                }
+            }
+        }
+
+        function restoreBackgroundSettings() {
             try {
                 const savedColor = localStorage.getItem(BACKGROUND_COLOR_STORAGE_KEY);
-                setBackgroundColor(savedColor || DEFAULT_BACKGROUND_COLOR, false);
+                manualBackgroundColor = /^#[0-9a-f]{6}$/i.test(savedColor || '')
+                    ? savedColor : DEFAULT_BACKGROUND_COLOR;
+                setBackgroundColor(manualBackgroundColor, false);
+                const savedAuto = localStorage.getItem(BACKGROUND_AUTO_STORAGE_KEY);
+                setAutoBackground(savedAuto === null ? true : savedAuto === 'true', false);
             } catch (error) {
-                console.warn('[GaussianViewer] Could not restore background color:', error);
+                console.warn('[GaussianViewer] Could not restore background settings:', error);
+                manualBackgroundColor = DEFAULT_BACKGROUND_COLOR;
                 setBackgroundColor(DEFAULT_BACKGROUND_COLOR, false);
+                setAutoBackground(true, false);
             }
         }
 
         backgroundColorInput.addEventListener('input', (event) => {
-            setBackgroundColor(event.target.value);
+            if (!backgroundAutoInput.checked) setBackgroundColor(event.target.value, true);
         });
-        restoreBackgroundColor();
+        backgroundAutoInput.addEventListener('change', () => {
+            setAutoBackground(backgroundAutoInput.checked);
+        });
+        highlightColorInput.addEventListener('input', (event) => {
+            setHighlightColor(event.target.value, true);
+        });
+        try {
+            setHighlightColor(localStorage.getItem(HIGHLIGHT_COLOR_STORAGE_KEY) || DEFAULT_HIGHLIGHT_COLOR, false);
+        } catch (error) {
+            setHighlightColor(DEFAULT_HIGHLIGHT_COLOR, false);
+        }
+        restoreBackgroundSettings();
 
         // gsplat.js components
         let scene = null;       // Left-eye scene
@@ -282,8 +530,12 @@
         let cameraRight = null;
         let controls = null;       // Shared orbit controller for the center camera
         let resetAnimationId = null;
+        let dollyFovResetAnimationId = null;
         // Smooth the stereo baseline response while keeping the slider's exact target value.
         let smoothedStereoIntensity = Number(stereoSlider.value) || 0;
+        // Dolly Zoom and FOV Adjustment use the same short exponential easing as Stereo Intensity.
+        let smoothedDollyIntensity = 0;
+        let smoothedFovAdjustmentOffset = 0;
         let lastStereoUpdateTime = 0;
         let animationId = null;
         // Renderer sort buffers before the next backend-triggered PLY load.
@@ -300,6 +552,15 @@
         let currentDepthScale = 1.0;
         let depthScaleCameraOrigin = null;
         let depthScaleDebounceTimer = null;
+        // 101 precomputed depth quantiles (P0-P100) for the Dolly Zoom reference.
+        let dollyDepthQuantiles = null;
+        let dollyReferenceDepth = null;
+        let dollyAnimatedReferenceDepth = null;
+        let dollyReferenceAnimationId = null;
+        // Transient shader-only highlight for the selected Reference Depth layer.
+        let dollyReferenceHighlight = null;
+        let dollyIntensity = 0;
+        let fovAdjustmentOffset = 0;
 
 
         function updateCanvasDisplaySizes() {
@@ -377,8 +638,7 @@
             constructor(activeCamera, element) {
                 this.camera = activeCamera;
                 this.element = element;
-                this.minZoom = 0.05;
-                this.maxZoom = 30;
+                this.minZoom = 1e-6;
                 this.orbitSpeed = 1;
                 this.panSpeed = 1;
                 this.zoomSpeed = 1;
@@ -515,10 +775,11 @@
             }
 
             _zoom(amount) {
-                const range = Math.max(1e-6, this.maxZoom - this.minZoom);
-                const factor = 0.1 + 0.9 * Math.max(0, Math.min(1, (this.distance - this.minZoom) / range));
-                this.distance = Math.max(this.minZoom, Math.min(this.maxZoom,
-                    this.distance + amount * this.zoomSpeed * factor));
+                // Exponential zoom has no practical far-distance limit and remains
+                // proportional at every scale. Keep only a tiny positive floor so
+                // the camera never collapses exactly onto its orbit target.
+                const exponent = Math.max(-700, Math.min(700, amount * this.zoomSpeed * 0.049));
+                this.distance = Math.max(this.minZoom, this.distance * Math.exp(exponent));
             }
 
             _orbit(dx, dy) {
@@ -546,8 +807,7 @@
             }
 
             _pan(dx, dy, scale) {
-                const range = Math.max(1e-6, this.maxZoom - this.minZoom);
-                const factor = 0.1 + 0.9 * Math.max(0, Math.min(1, (this.distance - this.minZoom) / range));
+                const factor = 0.1 + 0.9 * Math.min(1, this.distance / 30);
                 const right = this.rotation.apply(new SPLAT.Vector3(1, 0, 0));
                 const up = this.rotation.apply(new SPLAT.Vector3(0, 1, 0));
                 const horizontal = right.multiply(-dx * this.panSpeed * scale * factor);
@@ -658,8 +918,8 @@
                 canvas.style.backgroundColor = currentBackgroundColor;
                 canvasRight.style.backgroundColor = currentBackgroundColor;
                 controls = new QuaternionOrbitControls(camera, viewerContainer);
-                // Allow twice as close as before and halve wheel zoom sensitivity.
-                controls.minZoom = 0.05;
+                // Keep wheel zoom proportional without practical near/far limits.
+                controls.minZoom = 1e-6;
                 controls.zoomSpeed = 0.5;
 
                 // Keep the far plane effectively disabled for the master and both eye cameras.
@@ -703,6 +963,7 @@
                     controls.update();
                     syncStereoCameras();
                     applyPendingSplatAdjustments();
+                    updateDollyReferenceHighlight(performance.now());
                     renderer.render(scene, cameraLeft);
                     updateFocalUniform(renderer, cameraLeft);
                     if (isStereoEnabled()) {
@@ -747,14 +1008,25 @@
             lastStereoUpdateTime = now;
 
             // A short exponential ease (75 ms time constant) removes stepped motion
-            // without making the stereo control feel sluggish.
+            // without making the controls feel sluggish.
             const smoothing = 1 - Math.exp(-delta / 75);
             smoothedStereoIntensity +=
                 (targetIntensity - smoothedStereoIntensity) * smoothing;
+            smoothedDollyIntensity +=
+                (dollyIntensity - smoothedDollyIntensity) * smoothing;
+            smoothedFovAdjustmentOffset +=
+                (fovAdjustmentOffset - smoothedFovAdjustmentOffset) * smoothing;
             if (Math.abs(targetIntensity - smoothedStereoIntensity) < 0.05) {
                 smoothedStereoIntensity = targetIntensity;
             }
+            if (Math.abs(dollyIntensity - smoothedDollyIntensity) < 0.05) {
+                smoothedDollyIntensity = dollyIntensity;
+            }
+            if (Math.abs(fovAdjustmentOffset - smoothedFovAdjustmentOffset) < 0.05) {
+                smoothedFovAdjustmentOffset = fovAdjustmentOffset;
+            }
 
+            applyDollyZoomCameraPoseAndFov();
             const sliderValue = smoothedStereoIntensity;
             // Keep the sign: negative intensity must move each eye camera
             // through the center and continue along its own trajectory.
@@ -791,7 +1063,17 @@
 
             // Signed baseline: crossing zero makes the two eye cameras pass
             // through one another without swapping panes or canvas assignments.
-            const baseline = distance * 0.12 * signedIntensity;
+            const referenceStereoDistance = initialCameraData?.position && initialCameraData?.target
+                ? initialCameraData.position.distanceTo(initialCameraData.target)
+                : distance;
+            // Average the constant and radial baseline models. The constant
+            // component preserves the original baseline; the radial component
+            // scales with the rendered camera-to-target distance (Zoom + Dolly Zoom).
+            const distanceCompensation = referenceStereoDistance > 1e-6
+                ? distance / referenceStereoDistance
+                : 1;
+            const baselineScale = 0.5 * (1 + distanceCompensation);
+            const baseline = referenceStereoDistance * 0.12 * signedIntensity * baselineScale;
             const worldRight = camera.rotation.apply(new SPLAT.Vector3(1, 0, 0));
             const halfOffset = worldRight.multiply(baseline * 0.5);
 
@@ -897,10 +1179,17 @@
             });
         }
 
-        // Show error
+        // Show fatal viewer errors (for example, WebGL initialization failures).
+        // PLY load/sort failures are reported through the ComfyUI status line and
+        // must not be drawn over a scene that may still be visible.
         function showError(message) {
             errorEl.textContent = message;
             errorEl.classList.remove('hidden');
+        }
+
+        function hideError() {
+            errorEl.classList.add('hidden');
+            errorEl.textContent = '';
         }
 
         // Store initial camera params for reset and the source scene's baseline FOV.
@@ -917,12 +1206,41 @@
         // gaussian scales need to be multiplied by this factor to maintain correct screen-space size
         let gaussianScaleCompensation = 1.0;
 
+        // Keep the last completed frame visible while a replacement scene is being
+        // loaded and sorted. This prevents the render loop from drawing the old
+        // renderer buffers with the incoming scene's camera/FOV parameters.
+        let sceneTransitionActive = false;
+        function beginSceneTransition() {
+            if (sceneTransitionActive) return;
+            sceneTransitionActive = true;
+            if (animationId) {
+                cancelAnimationFrame(animationId);
+                animationId = null;
+            }
+            canvas.style.visibility = 'hidden';
+            canvasRight.style.visibility = 'hidden';
+        }
+
+        async function finishSceneTransition() {
+            if (!sceneTransitionActive) return;
+            try {
+                await waitForInitialRendererReady(pendingRunSortBaseline);
+                pendingRunSortBaseline = null;
+            } finally {
+                canvas.style.visibility = '';
+                canvasRight.style.visibility = '';
+                sceneTransitionActive = false;
+                resumeAnimationLoop();
+            }
+        }
+
         // Resume the animation loop (used after pausing for screenshot/clipboard)
         function resumeAnimationLoop() {
             const frame = () => {
                 controls.update();
                 syncStereoCameras();
                 applyPendingSplatAdjustments();
+                updateDollyReferenceHighlight(performance.now());
                 renderer.render(scene, cameraLeft);
                 updateFocalUniform(renderer, cameraLeft);
                 if (isStereoEnabled()) {
@@ -941,7 +1259,7 @@
         function setCameraFromExtrinsics(extrinsics, intrinsics, splat) {
             if (!camera || !controls) return;
 
-            console.log('[GaussianViewer] Setting camera from extrinsics/intrinsics');
+            console.log('[GaussianViewer] Initializing camera from metadata or the default viewer pose');
             console.log('[GaussianViewer] Extrinsics:', JSON.stringify(extrinsics));
             console.log('[GaussianViewer] Intrinsics:', JSON.stringify(intrinsics));
 
@@ -1087,13 +1405,31 @@
             }
 
             // Treat this run's intrinsic-derived FOV as the slider's zero point.
-            const fovImageHeight = (intrinsics && Array.isArray(intrinsics) && intrinsics.length >= 2)
+            // SPLAT files without camera metadata have no recoverable source FOV,
+            // so use a predictable 60-degree vertical baseline instead of the
+            // legacy 30px focal value (which can produce an extremely wide FOV).
+            const hasValidIntrinsics = intrinsics && Array.isArray(intrinsics) && intrinsics.length >= 2;
+            const fovImageHeight = hasValidIntrinsics
                 ? Number(intrinsics[1][2]) * 2
                 : Math.max(1, canvas.height || 512);
+            if (!hasValidIntrinsics) {
+                const defaultVerticalFovRadians = 60 * Math.PI / 180;
+                const defaultFocalPixels = fovImageHeight / (2 * Math.tan(defaultVerticalFovRadians / 2));
+                for (const eyeCamera of [camera, cameraLeft, cameraRight]) {
+                    if (!eyeCamera) continue;
+                    eyeCamera.data.fx = defaultFocalPixels;
+                    eyeCamera.data.fy = defaultFocalPixels;
+                }
+                console.log('[GaussianViewer] No valid intrinsics; using default vertical FOV: 60 degrees');
+            }
             baseFovImageHeight = fovImageHeight;
             baseFocalFx = camera.data.fx;
             baseFocalFy = camera.data.fy;
-            baseFovYDegrees = 2 * Math.atan(fovImageHeight / (2 * baseFocalFy)) * 180 / Math.PI;
+            baseFovYDegrees = hasValidIntrinsics
+                ? 2 * Math.atan(fovImageHeight / (2 * baseFocalFy)) * 180 / Math.PI
+                : 60;
+            fovAdjustmentOffset = 0;
+            fovAdjustmentInput.value = '0';
             applyFovAdjustment(0);
             console.log('[GaussianViewer] Baseline vertical FOV:', baseFovYDegrees.toFixed(2), 'degrees');
 
@@ -1181,7 +1517,9 @@
 
         // Load a PLY file from ArrayBuffer data
         async function loadPLYFromData(arrayBuffer, filename, extrinsics, intrinsics) {
+            hideError();
             try {
+                initialCameraData = null;
                 // Reset per-model adjustment snapshots.
                 originalPositions = null;
                 originalPositionsRight = null;
@@ -1198,8 +1536,12 @@
                     depthScaleDebounceTimer = null;
                 }
                 depthScaleCameraOrigin = null;
-                // Reset lock state
+                // Return to the responsive viewer resolution before loading a new
+                // model. A previous SHARP load may have locked the canvas to its
+                // native image dimensions; without intrinsics, the default FOV must
+                // be based on the actual viewer viewport instead.
                 isResolutionLocked = false;
+                window.dispatchEvent(new Event('resize'));
                 
                 // Clear ALL existing objects from scene
                 if (scene.objects && scene.objects.length > 0) {
@@ -1326,19 +1668,29 @@
 
                     // Reset viewer adjustments when loading a new splat.
                     scaleInput.value = 1.0;
+                    document.getElementById('gaussianScaleDisplay').textContent = '1.0×';
                     currentScale = 1.0;
                     depthScaleInput.value = 1.0;
                     currentDepthScale = 1.0;
                     depthScaleValue.textContent = '1.00×';
                 }
 
-                // Set camera from extrinsics and intrinsics if provided
-                if (extrinsics || intrinsics) {
-                    setCameraFromExtrinsics(extrinsics, intrinsics, currentSplat);
-                    if (controls) controls.update();
+                // Always establish a fresh camera/FOV baseline for the loaded
+                // splat. When camera metadata is absent, setCameraFromExtrinsics
+                // uses the viewer's standard initial pose and default focal length,
+                // with the splat bounds defining the orbit target.
+                if (!extrinsics && !intrinsics) {
+                    console.log('[GaussianViewer] No camera metadata; using the default viewer camera and FOV');
                 }
+                setCameraFromExtrinsics(extrinsics || null, intrinsics || null, currentSplat);
+                if (controls) controls.update();
+                initializeDollyDepthDistribution(currentSplat);
                 initializeDepthScaleAxis(currentSplat);
                 requestNodeHeightFromStereoAspect(intrinsics);
+
+                // Do not reveal the replacement scene until its new sort buffers
+                // and initial camera pose are stable.
+                await finishSceneTransition();
 
                 // Notify parent
                 window.parent.postMessage({
@@ -1351,7 +1703,13 @@
 
             } catch (err) {
                 console.error('[GaussianViewer] Load error:', err);
-                showError('Failed to load PLY: ' + err.message);
+                if (sceneTransitionActive) {
+                    canvas.style.visibility = '';
+                    canvasRight.style.visibility = '';
+                    sceneTransitionActive = false;
+                    resumeAnimationLoop();
+                }
+                hideError(); // Details are reported in the ComfyUI status line.
 
                 window.parent.postMessage({
                     type: 'MESH_ERROR',
@@ -1362,7 +1720,9 @@
         }
 
         async function loadPLYFromURL(url, filename, extrinsics, intrinsics) {
+            hideError();
             try {
+                initialCameraData = null;
                 // Reset per-model adjustment snapshots.
                 originalPositions = null;
                 originalPositionsRight = null;
@@ -1379,8 +1739,12 @@
                     depthScaleDebounceTimer = null;
                 }
                 depthScaleCameraOrigin = null;
-                // Reset lock state
+                // Return to the responsive viewer resolution before loading a new
+                // model. A previous SHARP load may have locked the canvas to its
+                // native image dimensions; without intrinsics, the default FOV must
+                // be based on the actual viewer viewport instead.
                 isResolutionLocked = false;
+                window.dispatchEvent(new Event('resize'));
 
                 // Clear ALL existing objects from scene
                 if (scene.objects && scene.objects.length > 0) {
@@ -1450,19 +1814,29 @@
                     }
 
                     scaleInput.value = 1.0;
+                    document.getElementById('gaussianScaleDisplay').textContent = '1.0×';
                     currentScale = 1.0;
                     depthScaleInput.value = 1.0;
                     currentDepthScale = 1.0;
                     depthScaleValue.textContent = '1.00×';
                 }
 
-                // Set camera from extrinsics and intrinsics if provided
-                if (extrinsics || intrinsics) {
-                    setCameraFromExtrinsics(extrinsics, intrinsics, currentSplat);
-                    if (controls) controls.update();
+                // Always establish a fresh camera/FOV baseline for the loaded
+                // splat. When camera metadata is absent, setCameraFromExtrinsics
+                // uses the viewer's standard initial pose and default focal length,
+                // with the splat bounds defining the orbit target.
+                if (!extrinsics && !intrinsics) {
+                    console.log('[GaussianViewer] No camera metadata; using the default viewer camera and FOV');
                 }
+                setCameraFromExtrinsics(extrinsics || null, intrinsics || null, currentSplat);
+                if (controls) controls.update();
+                initializeDollyDepthDistribution(currentSplat);
                 initializeDepthScaleAxis(currentSplat);
                 requestNodeHeightFromStereoAspect(intrinsics);
+
+                // Do not reveal the replacement scene until its new sort buffers
+                // and initial camera pose are stable.
+                await finishSceneTransition();
 
                 window.parent.postMessage({
                     type: 'MESH_LOADED',
@@ -1474,7 +1848,13 @@
 
             } catch (err) {
                 console.error('[GaussianViewer] Load error:', err);
-                showError('Failed to load PLY: ' + err.message);
+                if (sceneTransitionActive) {
+                    canvas.style.visibility = '';
+                    canvasRight.style.visibility = '';
+                    sceneTransitionActive = false;
+                    resumeAnimationLoop();
+                }
+                hideError(); // Details are reported in the ComfyUI status line.
 
                 window.parent.postMessage({
                     type: 'MESH_ERROR',
@@ -1489,6 +1869,13 @@
         function resetCamera() {
             if (!camera || !controls) return;
 
+            const startDollyIntensity = dollyIntensity;
+            const startFovAdjustment = fovAdjustmentOffset;
+            if (dollyFovResetAnimationId !== null) {
+                cancelAnimationFrame(dollyFovResetAnimationId);
+                dollyFovResetAnimationId = null;
+            }
+
             if (resetAnimationId !== null) {
                 cancelAnimationFrame(resetAnimationId);
                 resetAnimationId = null;
@@ -1499,7 +1886,10 @@
                 camera.position.y = 0;
                 camera.position.z = 5;
                 controls.update();
+                dollyIntensity = 0;
+                dollyZoomInput.value = '0';
                 applyFovAdjustment(0);
+                updateDollyControlLabels();
                 return;
             }
 
@@ -1512,11 +1902,6 @@
             const endRotation = initialCameraData.rotation.clone();
             const startDistance = controls.currentDistance;
             const endDistance = endPosition.distanceTo(endTarget);
-
-            const imageHeight = baseFovImageHeight || Math.max(1, canvas.height || 512);
-            const startFov = 2 * Math.atan(imageHeight / (2 * camera.data.fy)) * 180 / Math.PI;
-            const endFov = baseFovYDegrees;
-            const safeBaseFov = Math.max(0.0001, Math.min(179.9999, endFov));
 
             const animate = (now) => {
                 const rawT = Math.min((now - startTime) / duration, 1);
@@ -1532,35 +1917,19 @@
                 const rotation = controls._slerp(startRotation, endRotation, t);
                 const distance = startDistance + (endDistance - startDistance) * t;
 
-                const currentFov = startFov + (endFov - startFov) * t;
-                const safeCurrentFov = Math.max(0.0001, Math.min(179.9999, currentFov));
-                const focalScale = Math.tan(safeBaseFov * Math.PI / 360) /
-                    Math.tan(safeCurrentFov * Math.PI / 360);
-                const fx = baseFocalFx * focalScale;
-                const fy = baseFocalFy * focalScale;
-
-                for (const eyeCamera of [camera, cameraLeft, cameraRight]) {
-                    if (!eyeCamera) continue;
-                    eyeCamera.data.fx = fx;
-                    eyeCamera.data.fy = fy;
-                }
-
-                const offset = currentFov - endFov;
-                fovAdjustmentInput.value = String(offset);
-                const offsetLabel = `${offset > 0 ? '+' : ''}${offset.toFixed(1)}°`;
-                fovAdjustmentValue.textContent = `${offsetLabel} (${currentFov.toFixed(1)}°)`;
-
-                // Update every controller state component directly. Calling
-                // setCameraTarget here would invoke LookRotation and discard roll.
                 controls.target = target.clone();
                 controls.currentTarget = target.clone();
                 controls.distance = distance;
                 controls.currentDistance = distance;
                 controls.rotation = rotation.clone();
                 controls.currentRotation = rotation.clone();
-                const forward = rotation.apply(new SPLAT.Vector3(0, 0, 1));
-                camera.rotation = rotation.clone();
-                camera.position = target.subtract(forward.multiply(distance));
+
+                dollyIntensity = startDollyIntensity * (1 - t);
+                fovAdjustmentOffset = startFovAdjustment * (1 - t);
+                dollyZoomInput.value = String(Math.round(dollyIntensity));
+                fovAdjustmentInput.value = String(Math.round(fovAdjustmentOffset));
+                updateDollyControlLabels();
+                applyDollyZoomCameraPoseAndFov();
 
                 if (rawT < 1) {
                     resetAnimationId = requestAnimationFrame(animate);
@@ -1574,8 +1943,12 @@
                     controls.currentRotation = endRotation.clone();
                     camera.position = endPosition.clone();
                     camera.rotation = endRotation.clone();
+                    dollyIntensity = 0;
+                    dollyZoomInput.value = '0';
+                    fovAdjustmentOffset = 0;
                     applyFovAdjustment(0);
-                    console.log('[GaussianViewer] Smooth camera, orientation, and FOV reset completed');
+                    updateDollyControlLabels();
+                    console.log('[GaussianViewer] Smooth camera, orientation, Dolly Zoom, and FOV reset completed');
                 }
             };
 
@@ -1835,44 +2208,356 @@
         const depthScaleValue = document.getElementById('depthScaleValue');
         const fovAdjustmentInput = document.getElementById('fovAdjustmentSlider');
         const fovAdjustmentValue = document.getElementById('fovAdjustmentValue');
+        const dollyReferenceInput = document.getElementById('dollyReferenceSlider');
+        const dollyReferenceValue = document.getElementById('dollyReferenceValue');
+        const dollyZoomInput = document.getElementById('dollyZoomSlider');
+        const dollyZoomValue = document.getElementById('dollyZoomValue');
         const scaleInput = document.getElementById('gaussianScaleValue');
 
         function applyFovAdjustment(value) {
-            if (!Number.isFinite(baseFovYDegrees) ||
-                !Number.isFinite(baseFocalFx) || !Number.isFinite(baseFocalFy) ||
-                baseFocalFx <= 0 || baseFocalFy <= 0) {
-                return;
-            }
-
             const parsed = Number.parseFloat(value);
-            const offset = Math.max(-30, Math.min(30, Number.isFinite(parsed) ? parsed : 0));
-            const requestedFov = baseFovYDegrees + offset;
-            const targetFov = Math.max(0, Math.min(180, requestedFov));
-
-            // The exact 0° and 180° limits are singular for perspective projection.
-            // Keep the displayed/clamped range exact while using a tiny numerical margin
-            // for the focal-length calculation at those two endpoints.
-            const safeBaseFov = Math.max(0.0001, Math.min(179.9999, baseFovYDegrees));
-            const safeTargetFov = Math.max(0.0001, Math.min(179.9999, targetFov));
-            const focalScale = Math.tan(safeBaseFov * Math.PI / 360) /
-                Math.tan(safeTargetFov * Math.PI / 360);
-            const fx = baseFocalFx * focalScale;
-            const fy = baseFocalFy * focalScale;
-
-            // Keep the master camera and both stereo eye cameras on the same FOV.
-            for (const eyeCamera of [camera, cameraLeft, cameraRight]) {
-                if (!eyeCamera) continue;
-                eyeCamera.data.fx = fx;
-                eyeCamera.data.fy = fy;
-            }
-
-            fovAdjustmentInput.value = String(offset);
-            const offsetLabel = `${offset > 0 ? '+' : ''}${offset}°`;
-            fovAdjustmentValue.textContent = `${offsetLabel} (${targetFov.toFixed(1)}°)`;
+            fovAdjustmentOffset = Math.max(-30, Math.min(30, Number.isFinite(parsed) ? parsed : 0));
+            fovAdjustmentInput.value = String(Math.round(fovAdjustmentOffset));
+            applyDollyZoomCameraPoseAndFov();
         }
 
+        function getSelectedDollyReferenceDepth() {
+            if (!dollyDepthQuantiles || !dollyDepthQuantiles.length) return null;
+            const percentile = Math.max(0, Math.min(100,
+                Number.parseInt(dollyReferenceInput.value, 10) || 0));
+            return dollyDepthQuantiles[percentile] ?? null;
+        }
+
+        function triggerDollyReferenceHighlight() {
+            const depth = getSelectedDollyReferenceDepth();
+            if (!Number.isFinite(depth) || !camera) return;
+            const origin = initialCameraData?.position || camera.position;
+            const forward = (initialCameraData?.rotation || camera.rotation)
+                .apply(new SPLAT.Vector3(0, 0, 1)).normalize();
+            const percentile = Math.max(0, Math.min(100,
+                Number.parseInt(dollyReferenceInput.value, 10) || 0));
+            const previousDepth = dollyDepthQuantiles[Math.max(0, percentile - 1)];
+            const nextDepth = dollyDepthQuantiles[Math.min(100, percentile + 1)];
+
+            // Each percentile owns the interval bounded by the midpoints to
+            // its neighboring percentiles. This prevents a large gap on one
+            // side from expanding the highlight across unrelated depth layers.
+            const lowerBoundary = percentile > 0
+                ? (previousDepth + depth) * 0.5
+                : depth;
+            const upperBoundary = percentile < 100
+                ? (depth + nextDepth) * 0.5
+                : depth;
+            const lowerWidth = Math.max(0, depth - lowerBoundary);
+            const upperWidth = Math.max(0, upperBoundary - depth);
+
+            // Perceived Depth Scale moves Gaussian centers radially from the
+            // initial camera origin. The shader sees those adjusted positions,
+            // so convert the reference depth and its band into the same space.
+            const depthFactor = 1 / Math.max(0.1, currentDepthScale);
+            const renderedDepth = depth * depthFactor;
+            const renderedLowerWidth = lowerWidth * depthFactor;
+            const renderedUpperWidth = upperWidth * depthFactor;
+
+            dollyReferenceHighlight = {
+                depth: renderedDepth,
+                origin: new Float32Array([origin.x, origin.y, origin.z]),
+                direction: new Float32Array([forward.x, forward.y, forward.z]),
+                lowerWidth: renderedLowerWidth,
+                upperWidth: renderedUpperWidth,
+                duration: 1000,
+                startedAt: performance.now()
+            };
+            console.log('[GaussianViewer] Reference Depth highlight:',
+                `P${percentile}`, 'source depth =', depth.toFixed(5),
+                'rendered depth =', renderedDepth.toFixed(5),
+                'lower-width =', renderedLowerWidth.toFixed(5),
+                'upper-width =', renderedUpperWidth.toFixed(5));
+        }
+
+        const ZERO_VECTOR3 = new Float32Array([0, 0, 0]);
+        const DEFAULT_FORWARD3 = new Float32Array([0, 0, 1]);
+
+        function updateDollyReferenceHighlight(now) {
+            const highlight = dollyReferenceHighlight;
+            let strength = 0;
+            if (highlight) {
+                const duration = highlight.duration ?? 100;
+                const progress = Math.max(0, Math.min(1, (now - highlight.startedAt) / duration));
+                // Use the same smooth fade for depth-layer highlights.
+                strength = 1 - progress * progress * (3 - 2 * progress);
+                if (progress >= 1) dollyReferenceHighlight = null;
+            }
+            for (const activeRenderer of [renderer, rendererRight]) {
+                activeRenderer?.renderProgram?.setReferenceDepthHighlight(
+                    highlight?.depth ?? 0, highlight?.origin ?? ZERO_VECTOR3,
+                    highlight?.direction ?? DEFAULT_FORWARD3,
+                    highlight?.lowerWidth ?? 0, highlight?.upperWidth ?? 0, strength,
+                    getHighlightColorRGB(), highlight?.all === true
+                );
+            }
+        }
+
+        // The percentile distribution is computed once per loaded scene. Sampling
+        // caps the cost for very large splat clouds while retaining broad coverage.
+        function initializeDollyDepthDistribution(splat) {
+            if (dollyReferenceAnimationId !== null) {
+                cancelAnimationFrame(dollyReferenceAnimationId);
+                dollyReferenceAnimationId = null;
+            }
+            dollyDepthQuantiles = null;
+            dollyReferenceHighlight = null;
+            dollyAnimatedReferenceDepth = null;
+            dollyReferenceDepth = null;
+            dollyIntensity = 0;
+            smoothedDollyIntensity = 0;
+            dollyZoomInput.value = '0';
+            dollyZoomInput.disabled = true;
+            dollyReferenceInput.value = '50';
+            dollyReferenceInput.disabled = true;
+            dollyZoomValue.textContent = '0%';
+            dollyReferenceValue.textContent = 'P50 · —';
+
+            const positions = originalPositions || getSplatPositionArray(splat);
+            if (!positions || positions.length < 3 || !camera) return;
+
+            const origin = initialCameraData?.position || camera.position;
+            const forward = (initialCameraData?.rotation || camera.rotation)
+                .apply(new SPLAT.Vector3(0, 0, 1)).normalize();
+            const pointCount = Math.floor(positions.length / 3);
+            const stride = Math.max(1, Math.ceil(pointCount / 100000));
+            const depths = [];
+
+            for (let i = 0; i < pointCount; i += stride) {
+                const offset = i * 3;
+                const dx = positions[offset] - origin.x;
+                const dy = positions[offset + 1] - origin.y;
+                const dz = positions[offset + 2] - origin.z;
+                const depth = dx * forward.x + dy * forward.y + dz * forward.z;
+                if (Number.isFinite(depth) && depth > 1e-5) depths.push(depth);
+            }
+
+            if (!depths.length) return;
+            depths.sort((a, b) => a - b);
+            const quantiles = new Array(101);
+            for (let percentile = 0; percentile <= 100; percentile++) {
+                const position = (depths.length - 1) * percentile / 100;
+                const lower = Math.floor(position);
+                const upper = Math.ceil(position);
+                const fraction = position - lower;
+                quantiles[percentile] = depths[lower] * (1 - fraction) + depths[upper] * fraction;
+            }
+
+            dollyDepthQuantiles = quantiles;
+            dollyReferenceDepth = quantiles[50];
+            dollyAnimatedReferenceDepth = quantiles[50];
+            dollyReferenceInput.disabled = false;
+            dollyZoomInput.disabled = false;
+            updateDollyControlLabels();
+            console.log('[GaussianViewer] Dolly Zoom depth distribution ready:',
+                depths.length, 'samples; P50 =', dollyReferenceDepth.toFixed(4));
+        }
+
+        function updateDollyControlLabels() {
+            const percentile = Math.max(0, Math.min(100,
+                Number.parseInt(dollyReferenceInput.value, 10) || 0));
+            const depth = getSelectedDollyReferenceDepth();
+            dollyReferenceDepth = depth;
+            dollyReferenceValue.textContent = depth === null
+                ? `P${percentile} · —`
+                : `P${percentile} · ${depth.toFixed(2)}`;
+            dollyZoomValue.textContent = `${Math.round(dollyIntensity) > 0 ? '+' : ''}${Math.round(dollyIntensity)}%`;
+        }
+
+        // Apply Dolly translation to the rendered camera pose, not to the orbit
+        // controller's canonical target/distance. This prevents cumulative drift.
+        function applyDollyZoomCameraPoseAndFov() {
+            if (!camera || !controls) return;
+
+            const referenceDepth = dollyAnimatedReferenceDepth ?? getSelectedDollyReferenceDepth();
+            const forward = controls.currentRotation.apply(new SPLAT.Vector3(0, 0, 1)).normalize();
+            const basePosition = controls.currentTarget.subtract(
+                forward.clone().multiply(controls.currentDistance));
+            const initialOrigin = initialCameraData?.position || basePosition;
+            const initialForward = (initialCameraData?.rotation || controls.currentRotation)
+                .apply(new SPLAT.Vector3(0, 0, 1)).normalize();
+            const preexistingShift = basePosition.subtract(initialOrigin).dot(initialForward);
+            const referenceRemainingBefore = referenceDepth
+                ? Math.max(referenceDepth * 0.05, referenceDepth - preexistingShift)
+                : null;
+            const positiveTravelLimit = referenceRemainingBefore
+                ? Math.min(
+                    Math.max(0, controls.currentDistance - controls.minZoom),
+                    referenceRemainingBefore * 0.8
+                )
+                : 0;
+            // Reverse travel is limited independently: the camera may retreat by
+            // at most 2 current orbit distances (3× the original target distance).
+            // A minimum compensated FOV provides a second, scene-relative limit.
+            const reverseDistanceLimit = Math.max(0, controls.currentDistance * 2.0);
+            const adjustedFovForLimit = Number.isFinite(baseFovYDegrees)
+                ? Math.max(0.0001, Math.min(179.9999, baseFovYDegrees + smoothedFovAdjustmentOffset))
+                : 60;
+            const minimumDollyFov = 0.5;
+            const referenceAlignmentForLimit = Math.max(-1, Math.min(1,
+                forward.dot(initialForward)));
+            let reverseFovLimit = Number.POSITIVE_INFINITY;
+            if (referenceRemainingBefore && referenceAlignmentForLimit > 1e-5) {
+                const tangentRatio = Math.tan(adjustedFovForLimit * Math.PI / 360) /
+                    Math.tan(minimumDollyFov * Math.PI / 360);
+                reverseFovLimit = Math.max(0,
+                    referenceRemainingBefore * (tangentRatio - 1) / referenceAlignmentForLimit);
+            }
+            const negativeTravelLimit = Math.min(reverseDistanceLimit, reverseFovLimit);
+            const signedIntensity = Math.max(-100, Math.min(100, smoothedDollyIntensity)) / 100;
+            const actualTravel = signedIntensity >= 0
+                ? positiveTravelLimit * signedIntensity
+                : negativeTravelLimit * signedIntensity;
+            const effectiveDistance = Math.max(controls.minZoom,
+                controls.currentDistance - actualTravel);
+
+            camera.rotation = controls.currentRotation.clone();
+            camera.position = controls.currentTarget.subtract(forward.clone().multiply(effectiveDistance));
+
+            if (Number.isFinite(baseFovYDegrees) && Number.isFinite(baseFocalFx) &&
+                Number.isFinite(baseFocalFy) && baseFocalFx > 0 && baseFocalFy > 0) {
+                const adjustedFov = Math.max(0.0001, Math.min(179.9999,
+                    baseFovYDegrees + smoothedFovAdjustmentOffset));
+                const referenceAlignment = Math.max(-1, Math.min(1, forward.dot(initialForward)));
+                const referenceRemainingAfter = referenceRemainingBefore
+                    ? Math.max(referenceRemainingBefore * 0.05,
+                        referenceRemainingBefore - actualTravel * referenceAlignment)
+                    : 1;
+                const compensationRatio = referenceRemainingBefore
+                    ? referenceRemainingBefore / referenceRemainingAfter : 1;
+                const compensatedFov = 2 * Math.atan(
+                    Math.tan(adjustedFov * Math.PI / 360) * compensationRatio
+                ) * 180 / Math.PI;
+                const safeFov = Math.max(0.0001, Math.min(179.9999, compensatedFov));
+                // Display only the actual compensated FOV; the mechanical slider
+                // remains an independent control for the adjustment amount.
+                const displayedFov = safeFov;
+                const focalScale = Math.tan(baseFovYDegrees * Math.PI / 360) /
+                    Math.tan(safeFov * Math.PI / 360);
+                const fx = baseFocalFx * focalScale;
+                const fy = baseFocalFy * focalScale;
+                for (const eyeCamera of [camera, cameraLeft, cameraRight]) {
+                    if (!eyeCamera) continue;
+                    eyeCamera.data.fx = fx;
+                    eyeCamera.data.fy = fy;
+                }
+                fovAdjustmentValue.textContent = `${displayedFov.toFixed(1)}°`;
+            }
+        }
+
+        function animateDollyReferenceDepth(targetDepth) {
+            if (!Number.isFinite(targetDepth)) return;
+            if (dollyReferenceAnimationId !== null) {
+                cancelAnimationFrame(dollyReferenceAnimationId);
+                dollyReferenceAnimationId = null;
+            }
+            if (!Number.isFinite(dollyAnimatedReferenceDepth)) {
+                dollyAnimatedReferenceDepth = targetDepth;
+            }
+            const tolerance = Math.max(1e-5, Math.abs(targetDepth) * 1e-5);
+            let lastTime = 0;
+            const animate = (now) => {
+                const delta = lastTime ? Math.min(now - lastTime, 50) : 16.67;
+                lastTime = now;
+                // Match the 75 ms exponential smoothing used by Stereo Intensity,
+                // Dolly Zoom, and FOV Adjustment.
+                const smoothing = 1 - Math.exp(-delta / 75);
+                dollyAnimatedReferenceDepth +=
+                    (targetDepth - dollyAnimatedReferenceDepth) * smoothing;
+
+                if (Math.abs(targetDepth - dollyAnimatedReferenceDepth) <= tolerance) {
+                    dollyAnimatedReferenceDepth = targetDepth;
+                    dollyReferenceAnimationId = null;
+                    applyDollyZoomCameraPoseAndFov();
+                    return;
+                }
+                applyDollyZoomCameraPoseAndFov();
+                dollyReferenceAnimationId = requestAnimationFrame(animate);
+            };
+            dollyReferenceAnimationId = requestAnimationFrame(animate);
+        }
+
+        function animateDollyFovControlToZero(control) {
+            if (dollyFovResetAnimationId !== null) {
+                cancelAnimationFrame(dollyFovResetAnimationId);
+                dollyFovResetAnimationId = null;
+            }
+            const startTime = performance.now();
+            const duration = 650;
+            const startDolly = dollyIntensity;
+            const startFov = fovAdjustmentOffset;
+            const animate = (now) => {
+                const rawT = Math.min(1, (now - startTime) / duration);
+                const t = rawT < 0.5
+                    ? 4 * rawT * rawT * rawT
+                    : 1 - Math.pow(-2 * rawT + 2, 3) / 2;
+                if (control === 'dolly') {
+                    dollyIntensity = startDolly * (1 - t);
+                    dollyZoomInput.value = String(Math.round(dollyIntensity));
+                } else {
+                    fovAdjustmentOffset = startFov * (1 - t);
+                    fovAdjustmentInput.value = String(Math.round(fovAdjustmentOffset));
+                }
+                updateDollyControlLabels();
+                applyDollyZoomCameraPoseAndFov();
+                if (rawT < 1) {
+                    dollyFovResetAnimationId = requestAnimationFrame(animate);
+                } else {
+                    dollyFovResetAnimationId = null;
+                    if (control === 'dolly') {
+                        dollyIntensity = 0;
+                        dollyZoomInput.value = '0';
+                    } else {
+                        fovAdjustmentOffset = 0;
+                        fovAdjustmentInput.value = '0';
+                    }
+                    updateDollyControlLabels();
+                    applyDollyZoomCameraPoseAndFov();
+                }
+            };
+            dollyFovResetAnimationId = requestAnimationFrame(animate);
+        }
+
+        function cancelDollyFovControlReset() {
+            if (dollyFovResetAnimationId !== null) {
+                cancelAnimationFrame(dollyFovResetAnimationId);
+                dollyFovResetAnimationId = null;
+            }
+        }
+
+
+        dollyReferenceInput.addEventListener('input', () => {
+            updateDollyControlLabels();
+            triggerDollyReferenceHighlight();
+            animateDollyReferenceDepth(getSelectedDollyReferenceDepth());
+        });
+        document.getElementById('resetDollyReference').addEventListener('click', () => {
+            dollyReferenceInput.value = '50';
+            updateDollyControlLabels();
+            triggerDollyReferenceHighlight();
+            animateDollyReferenceDepth(getSelectedDollyReferenceDepth());
+        });
+        dollyZoomInput.addEventListener('input', () => {
+            cancelDollyFovControlReset();
+            dollyIntensity = Number.parseInt(dollyZoomInput.value, 10) || 0;
+            updateDollyControlLabels();
+            applyDollyZoomCameraPoseAndFov();
+        });
+
+        document.getElementById('resetDollyZoom').addEventListener('click', () => {
+            animateDollyFovControlToZero('dolly');
+        });
         fovAdjustmentInput.addEventListener('input', (event) => {
+            cancelDollyFovControlReset();
             applyFovAdjustment(event.target.value);
+        });
+        document.getElementById('resetFovAdjustment').addEventListener('click', () => {
+            animateDollyFovControlToZero('fov');
         });
 
         function getSplatPositionArray(splat) {
@@ -2148,9 +2833,11 @@
         }
 
         function updateGaussianScale(newScale) {
-            newScale = Math.max(0.01, Math.min(100, parseFloat(newScale) || 1.0));
+            const parsedScale = Number.parseFloat(newScale);
+            newScale = Math.round(Math.max(0.1, Math.min(2, Number.isFinite(parsedScale) ? parsedScale : 1.0)) * 10) / 10;
             currentScale = newScale;
             scaleInput.value = newScale;
+            document.getElementById('gaussianScaleDisplay').textContent = newScale.toFixed(1) + '×';
 
             if (!currentSplat || !currentSplatRight || !originalScales || !originalScalesRight) {
                 console.warn('[GaussianViewer] Scale update skipped: both eye datasets are not ready');
@@ -2195,7 +2882,10 @@
         document.getElementById('resetDepthScale').addEventListener('click', () => {
             updateDepthScale(1.0);
         });
-        scaleInput.addEventListener('change', (e) => updateGaussianScale(e.target.value));
+        scaleInput.addEventListener('input', (e) => updateGaussianScale(e.target.value));
+        document.getElementById('resetGaussianScale').addEventListener('click', () => {
+            updateGaussianScale(1.0);
+        });
 
         // Event listeners
         document.getElementById('resetCamera').addEventListener('click', resetCamera);
@@ -2208,15 +2898,24 @@
 
         // Listen for messages from parent
         window.addEventListener('message', (event) => {
-            const { type, data, url, filename, extrinsics, intrinsics, run_id } = event.data;
+            const { type, data, url, filename, extrinsics, intrinsics, run_id, average_color } = event.data;
 
-            if (type === 'LOAD_MESH_URL' && url) {
+            if (type === 'SHOW_STATUS_MESSAGE') {
+                statusMessageEl.textContent = String(event.data.message || '');
+                statusMessageEl.classList.remove('hidden');
+            } else if (type === 'LOAD_MESH_URL' && url) {
+                updateAutomaticBackground(average_color);
+                statusMessageEl.classList.add('hidden');
                 console.log('[GaussianViewer] Received LOAD_MESH_URL:', url);
                 pendingRunSortBaseline = snapshotRendererSortReferences();
+                beginSceneTransition();
                 loadPLYFromURL(url, filename || 'gaussian.ply', extrinsics, intrinsics);
             } else if (type === 'LOAD_MESH_DATA' && data) {
+                updateAutomaticBackground(average_color);
+                statusMessageEl.classList.add('hidden');
                 console.log('[GaussianViewer] Received LOAD_MESH_DATA, size:', data.byteLength);
                 pendingRunSortBaseline = snapshotRendererSortReferences();
+                beginSceneTransition();
                 loadPLYFromData(data, filename || 'gaussian.ply', extrinsics, intrinsics);
             } else if (type === 'CAPTURE_RUN_OUTPUT' && run_id) {
                 captureRunOutput(run_id);
