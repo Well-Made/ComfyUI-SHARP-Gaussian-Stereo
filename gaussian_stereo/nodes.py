@@ -208,19 +208,26 @@ class SharpGaussianStereoPreview(GaussianStereoPreview):
     def INPUT_TYPES(cls):
         return {
             "required": {
-                "model": ("SHARP_MODEL_CONFIG",),
-                "image": ("IMAGE",),
+                "use_splat_input": ("BOOLEAN", {
+                    "default": False,
+                    "tooltip": (
+                        "When disabled, use IMAGE + SHARP to generate a Gaussian Splat. "
+                        "When enabled, bypass SHARP and preview the connected SPLAT input; "
+                        "if it is not connected, Splat Path is used instead. If both are "
+                        "provided, the connected SPLAT input takes priority."
+                    ),
+                }),
                 "focal_length_mm": ("FLOAT", {
                     "default": 30.0, "min": 0.0, "max": 500.0, "step": 0.1,
                     "tooltip": (
-                        "SHARP camera focal length in millimeters. Changes the "
+                        "Image mode only. SHARP camera focal length in millimeters. Changes the "
                         "reconstructed geometry and requires a new inference. "
                         "Perceived Depth Scale provides a real-time viewer-side alternative."
                     ),
                 }),
                 "save_to_output": ("BOOLEAN", {
                     "default": False,
-                    "tooltip": "Save the exported Gaussian Splat file. Disable to run the preview without creating an export file.",
+                    "tooltip": "Image mode only: save the generated Gaussian Splat file. This setting is ignored when Use SPLAT as input is enabled.",
                 }),
                 "format": (["ply", "spz", "ksplat"], {
                     "default": "ply",
@@ -240,12 +247,25 @@ class SharpGaussianStereoPreview(GaussianStereoPreview):
                 }),
             },
             "optional": {
+                "model": ("SHARP_MODEL_CONFIG",),
+                "image": ("IMAGE",),
+                "splat": ("SPLAT",),
                 "image_path": ("STRING", {
                     "default": "",
                     "multiline": False,
                     "tooltip": (
                         "Optional source image path or filename. Its basename is used "
-                        "for the exported Gaussian file."
+                        "for the exported Gaussian file in Image mode."
+                    ),
+                }),
+                "splat_path": ("STRING", {
+                    "default": "",
+                    "multiline": False,
+                    "tooltip": (
+                        "Optional Gaussian Splat file path used when Use SPLAT as input "
+                        "is enabled and no SPLAT input is connected. Supports PLY, SPLAT, "
+                        "KSPLAT, and SPZ files. Absolute paths may point anywhere; relative "
+                        "paths are searched in ComfyUI input, output, and temp."
                     ),
                 }),
                 "extrinsics": ("EXTRINSICS",),
@@ -261,9 +281,10 @@ class SharpGaussianStereoPreview(GaussianStereoPreview):
     OUTPUT_NODE = True
 
     @classmethod
-    def IS_CHANGED(cls, model, image, focal_length_mm=30.0, save_to_output=False,
-                   format="ply", save_path="", image_path="", extrinsics=None,
-                   intrinsics=None, unique_id=None):
+    def IS_CHANGED(cls, use_splat_input=False, focal_length_mm=30.0, save_to_output=False,
+                   format="ply", save_path="", model=None, image=None, splat=None,
+                   image_path="", splat_path="", extrinsics=None, intrinsics=None,
+                   unique_id=None):
         return float("nan")
 
     @staticmethod
@@ -430,7 +451,8 @@ class SharpGaussianStereoPreview(GaussianStereoPreview):
                     print(f"[Gaussian Stereo] Could not remove previous temp PLY {previous}: {cleanup_error}")
 
     @staticmethod
-    def _send_capture_request(run_id, node_id, path, extrinsics_data, intrinsics_data):
+    def _send_capture_request(run_id, node_id, path, extrinsics_data, intrinsics_data,
+                              average_color=None):
         PromptServer.instance.send_sync("sharp_gaussian_capture_request", {
             "run_id": run_id,
             "node_id": str(node_id),
@@ -438,6 +460,7 @@ class SharpGaussianStereoPreview(GaussianStereoPreview):
             "filename": path.name,
             "extrinsics": extrinsics_data,
             "intrinsics": intrinsics_data,
+            "average_color": average_color,
         })
 
     @staticmethod
@@ -448,9 +471,197 @@ class SharpGaussianStereoPreview(GaussianStereoPreview):
         tensor = torch.from_numpy(array).to(dtype=torch.float32).div_(255.0)
         return tensor.unsqueeze(0)
 
-    def run(self, model, image, focal_length_mm=30.0, save_to_output=False,
-            format="ply", save_path="", image_path="", extrinsics=None,
-            intrinsics=None, unique_id=None):
+    @classmethod
+    def _resolve_splat_path(cls, raw_path):
+        value = str(raw_path or "").strip().strip('"')
+        if not value:
+            raise ValueError("Splat Path is empty")
+        candidate = Path(value).expanduser()
+        roots = cls._allowed_roots()
+        is_absolute = candidate.is_absolute()
+        candidates = [candidate] if is_absolute else [root / candidate for root in roots]
+        supported = {".ply", ".splat", ".ksplat", ".spz"}
+        for item in candidates:
+            try:
+                path = item.resolve(strict=True)
+            except (OSError, RuntimeError):
+                continue
+            if not path.is_file() or path.suffix.lower() not in supported:
+                continue
+            # Absolute paths are intentionally unrestricted. Relative paths remain
+            # confined to ComfyUI's standard input/output/temp search locations.
+            if is_absolute or any(path == root or root in path.parents for root in roots):
+                return path
+        if is_absolute:
+            raise ValueError(
+                "Splat file was not found or has an unsupported format "
+                f"(supported: PLY, SPLAT, KSPLAT, SPZ): {value}"
+            )
+        raise ValueError(
+            "Relative splat file was not found inside ComfyUI input, output, or temp directories "
+            f"(supported: PLY, SPLAT, KSPLAT, SPZ): {value}"
+        )
+
+    @staticmethod
+    def _load_splat_file(path):
+        """Load a native ComfyUI SPLAT from a supported Gaussian Splat file."""
+        try:
+            from comfy_api.latest import Types
+            from comfy_extras.nodes_gaussian_splat import _GAUSSIAN_PARSERS, _detect_splat_format
+        except (ImportError, AttributeError) as exc:
+            raise RuntimeError(
+                "This ComfyUI version does not expose the native Gaussian Splat file parsers. "
+                "Update ComfyUI Core to a version with Get Splat support."
+            ) from exc
+
+        data = Path(path).read_bytes()
+        file_format = Path(path).suffix.lower().lstrip(".")
+        parser = _GAUSSIAN_PARSERS.get(file_format)
+        if parser is None:
+            file_format = _detect_splat_format(data)
+            parser = _GAUSSIAN_PARSERS[file_format]
+        positions, scales, rotations, opacities, sh = parser(data)
+        to_tensor = lambda value: torch.from_numpy(np.ascontiguousarray(value)).float()
+        return Types.SPLAT(
+            to_tensor(positions).unsqueeze(0),
+            to_tensor(scales).unsqueeze(0),
+            to_tensor(rotations).unsqueeze(0),
+            to_tensor(opacities).reshape(1, -1, 1),
+            to_tensor(sh).unsqueeze(0),
+        )
+
+    @staticmethod
+    def _empty_splat():
+        from comfy_api.latest import Types
+        return Types.SPLAT(
+            torch.empty((1, 0, 3), dtype=torch.float32),
+            torch.empty((1, 0, 3), dtype=torch.float32),
+            torch.empty((1, 0, 4), dtype=torch.float32),
+            torch.empty((1, 0, 1), dtype=torch.float32),
+            torch.empty((1, 0, 1, 3), dtype=torch.float32),
+        )
+
+    @staticmethod
+    def _write_splat_preview_ply(splat, output_path):
+        try:
+            from comfy_extras.nodes_gaussian_splat import SplatToFile3D, _real_len
+            writer = SplatToFile3D.FORMAT_WRITERS["ply"]
+        except (ImportError, AttributeError, KeyError) as exc:
+            raise RuntimeError(
+                "ComfyUI Core does not provide the Gaussian SPLAT-to-PLY serializer. "
+                "Update ComfyUI to a version with Create 3D File (from Splat)."
+            ) from exc
+        if not hasattr(splat, "positions") or splat.positions.ndim != 3:
+            raise ValueError("SPLAT input must be a native ComfyUI Gaussian SPLAT object")
+        if splat.positions.shape[0] != 1:
+            raise ValueError("Gaussian Stereo Preview currently supports one SPLAT item per run")
+        end = _real_len(splat, 0)
+        payload = writer(
+            splat.positions[0, :end], splat.scales[0, :end],
+            splat.rotations[0, :end], splat.opacities[0, :end],
+            splat.sh[0, :end],
+        )
+        if not isinstance(payload, (bytes, bytearray, memoryview)) or not payload:
+            raise RuntimeError("ComfyUI Core returned an invalid PLY preview")
+        with open(output_path, "wb") as file:
+            file.write(payload)
+
+    @staticmethod
+    def _send_status_message(node_id, message):
+        PromptServer.instance.send_sync("sharp_gaussian_status_request", {
+            "node_id": str(node_id), "message": str(message)
+        })
+
+    def _return_missing_source(self, unique_id, message):
+        if unique_id is not None:
+            self._send_status_message(unique_id, message)
+        return {
+            "ui": {"status_message": [message], "save_to_output": [False]},
+            "result": (
+                torch.zeros((1, 1, 1, 3), dtype=torch.float32),
+                self._empty_splat(),
+            ),
+        }
+
+    def _run_splat_preview(self, splat, unique_id, extrinsics=None, intrinsics=None):
+        if unique_id is None:
+            raise RuntimeError("ComfyUI did not provide the preview node ID; cannot request the browser capture")
+        if getattr(splat, "positions", None) is None:
+            raise ValueError("Invalid SPLAT input: missing Gaussian positions")
+        extrinsics_data = self._validate_matrix(extrinsics, "extrinsics", 4, 4)
+        intrinsics_data = self._validate_matrix(intrinsics, "intrinsics", 3, 3)
+        temp_directory = Path(folder_paths.get_temp_directory()).resolve()
+        temp_directory.mkdir(parents=True, exist_ok=True)
+        preview_path = self._reserve_unique_path(
+            temp_directory, f"gaussian_stereo_preview_{int(time.time() * 1000)}", "ply"
+        )
+        try:
+            self._write_splat_preview_ply(splat, preview_path)
+            self._track_preview_temp(unique_id, preview_path)
+            run_id = uuid.uuid4().hex
+            capture_event = threading.Event()
+            pending = {"event": capture_event, "image_bytes": None, "error": None}
+            with _CAPTURE_LOCK:
+                _PENDING_CAPTURES[run_id] = pending
+            try:
+                self._send_capture_request(run_id, unique_id, preview_path, extrinsics_data, intrinsics_data)
+                capture_timed_out = not capture_event.wait(_CAPTURE_TIMEOUT_SECONDS)
+                if capture_timed_out:
+                    print(
+                        "[Gaussian Stereo] WARNING: Browser capture timed out after "
+                        f"{_CAPTURE_TIMEOUT_SECONDS} seconds. The viewer may be suspended in a background tab. "
+                        "Continuing with a 1x1 black IMAGE placeholder; the SPLAT output is preserved."
+                    )
+                    output_image = torch.zeros((1, 1, 1, 3), dtype=torch.float32)
+                else:
+                    if pending["error"]:
+                        raise RuntimeError(f"Browser capture failed: {pending['error']}")
+                    if not pending["image_bytes"]:
+                        raise RuntimeError("Browser capture completed without returning an image")
+                    output_image = self._decode_capture(pending["image_bytes"])
+            finally:
+                with _CAPTURE_LOCK:
+                    _PENDING_CAPTURES.pop(run_id, None)
+
+            ui_data = {
+                "ply_file": [str(preview_path)],
+                "filename": [preview_path.name],
+                "file_size_mb": [round(preview_path.stat().st_size / (1024 * 1024), 2)],
+                "save_to_output": [False],
+                "source": ["splat"],
+            }
+            if extrinsics_data is not None:
+                ui_data["extrinsics"] = [extrinsics_data]
+            if intrinsics_data is not None:
+                ui_data["intrinsics"] = [intrinsics_data]
+            return {"ui": ui_data, "result": (output_image, splat)}
+        except Exception:
+            preview_path.unlink(missing_ok=True)
+            raise
+
+    def run(self, use_splat_input=False, focal_length_mm=30.0, save_to_output=False,
+            format="ply", save_path="", model=None, image=None, splat=None,
+            image_path="", splat_path="", extrinsics=None, intrinsics=None,
+            unique_id=None):
+        if use_splat_input:
+            # A connected SPLAT input always wins over the fallback file path.
+            source_splat = splat if splat is not None else None
+            if source_splat is None and str(splat_path or "").strip():
+                source_splat = self._load_splat_file(self._resolve_splat_path(splat_path))
+            if source_splat is None:
+                return self._return_missing_source(
+                    unique_id, "Connect a SPLAT input or specify a file path in Splat Path."
+                )
+            return self._run_splat_preview(source_splat, unique_id, extrinsics, intrinsics)
+
+        if image is None:
+            return self._return_missing_source(
+                unique_id, "Connect an IMAGE input to generate Gaussian Splats."
+            )
+        if model is None:
+            return self._return_missing_source(
+                unique_id, "Connect a SHARP model and an IMAGE input to generate Gaussian Splats."
+            )
         if getattr(image, "ndim", None) != 4:
             raise ValueError("Expected IMAGE tensor with shape [B,H,W,C]")
         if image.shape[0] != 1:
@@ -535,21 +746,31 @@ class SharpGaussianStereoPreview(GaussianStereoPreview):
 
             # Ask the browser viewer to load the PLY and capture its initial
             # composed canvas. The node waits on a worker thread, not the aiohttp loop.
-            self._send_capture_request(
-                run_id, unique_id, preview_path, extrinsics_data, intrinsics_data
-            )
-            if not capture_event.wait(_CAPTURE_TIMEOUT_SECONDS):
-                raise TimeoutError(
-                    "Timed out waiting for the browser viewer to produce the initial stereo image. "
-                    "Make sure the ComfyUI browser tab is open and the preview node is visible."
+            average_color = None
+            if image.shape[-1] >= 3:
+                average_color = (
+                    image[0, ..., :3].detach().to(dtype=torch.float32)
+                    .mean(dim=(0, 1)).clamp_(0.0, 1.0).cpu().tolist()
                 )
-            if pending["error"]:
-                raise RuntimeError(f"Browser capture failed: {pending['error']}")
-            if not pending["image_bytes"]:
-                raise RuntimeError("Browser capture completed without returning an image")
-
-            output_image = self._decode_capture(pending["image_bytes"])
+            self._send_capture_request(
+                run_id, unique_id, preview_path, extrinsics_data, intrinsics_data,
+                average_color=average_color,
+            )
             output_splat = self._to_comfy_splat(gaussians)
+            capture_timed_out = not capture_event.wait(_CAPTURE_TIMEOUT_SECONDS)
+            if capture_timed_out:
+                print(
+                    "[Gaussian Stereo] WARNING: Browser capture timed out after "
+                    f"{_CAPTURE_TIMEOUT_SECONDS} seconds. The viewer may be suspended in a background tab. "
+                    "Continuing with the source IMAGE as a fallback; the generated SPLAT output is preserved."
+                )
+                output_image = image[..., :3].to(dtype=torch.float32).contiguous()
+            else:
+                if pending["error"]:
+                    raise RuntimeError(f"Browser capture failed: {pending['error']}")
+                if not pending["image_bytes"]:
+                    raise RuntimeError("Browser capture completed without returning an image")
+                output_image = self._decode_capture(pending["image_bytes"])
             ui_data = {
                 "ply_file": [str(preview_path)],
                 "filename": [preview_path.name],
