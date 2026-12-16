@@ -1,13 +1,13 @@
 # ComfyUI-SHARP-Gaussian-Stereo
 
-A standalone ComfyUI custom-node package for turning a single photograph into a 3D Gaussian Splat and inspecting it in an interactive stereo viewer.
+A standalone ComfyUI custom-node package for generating a 3D Gaussian Splat from a single photograph or previewing an existing Gaussian Splat in an interactive stereo viewer.
 
 ![SHARP Gaussian Stereo Preview interface](docs/images/preview-ui.jpg)
 
 
 ## What it does
 
-The package runs Apple's [SHARP](https://github.com/apple/ml-sharp) model on a ComfyUI image and can export the predicted Gaussian Splat scene as PLY, SPZ, or KSPLAT. It also provides native ComfyUI `IMAGE` and `SPLAT` outputs. The bundled viewer can display the result in stereo or mono, with controls for camera movement, splat size, and perceived depth.
+The package can run Apple's [SHARP](https://github.com/apple/ml-sharp) model on a ComfyUI image, or accept an existing native ComfyUI `SPLAT` input / Gaussian Splat file for preview without running SHARP. Generated scenes can be exported as PLY, SPZ, or KSPLAT. The node provides native ComfyUI `IMAGE` and `SPLAT` outputs. The bundled viewer can display the result in stereo or mono, with controls for camera movement, splat size, and perceived depth.
 
 SHARP is a **single-image view-synthesis model**, not a full scene-generation or multi-view reconstruction system. It infers a compact 3D representation from the information available in one photograph and is intended for small viewpoint changes around the source camera view.
 
@@ -20,7 +20,8 @@ SHARP is a **single-image view-synthesis model**, not a full scene-generation or
 - Viewer-side controls for mouse mapping, Gaussian splat size, and perceived depth.
 - PLY, SPZ, and KSPLAT export with configurable destinations and source-image-based filenames.
 - A ComfyUI `IMAGE` output containing the initial mono view or side-by-side stereo pair captured directly from the browser viewer at the time of the run.
-- A native ComfyUI `SPLAT` output containing the generated Gaussian data for further processing with compatible 3D/Gaussian Splat nodes.
+- A native ComfyUI `SPLAT` output containing the generated or supplied Gaussian data for further processing with compatible 3D/Gaussian Splat nodes.
+- Direct preview of an existing native `SPLAT` input or PLY, SPLAT, KSPLAT, and SPZ file, bypassing SHARP inference.
 
 ## Installation
 
@@ -33,8 +34,8 @@ SHARP is a **single-image view-synthesis model**, not a full scene-generation or
 
    Run the command from the ComfyUI portable root. If you use a different installation layout, use that installation's Python executable and repository path.
 3. Restart ComfyUI.
-4. Add **(Down)Load SHARP Model** and connect its `model_config` output to **SHARP Gaussian Stereo Preview**.
-5. Connect a single `IMAGE` input to the preview node. On first use, the loader downloads the SHARP checkpoint from [`apple/Sharp`](https://huggingface.co/apple/Sharp) unless it is already present in a registered `models/sharp` directory.
+4. Add **SHARP Gaussian Stereo Preview**. For image-to-splat generation, add **(Down)Load SHARP Model**, connect its `model_config` output, and connect a single `IMAGE` input. On first use, the loader downloads the SHARP checkpoint from [`apple/Sharp`](https://huggingface.co/apple/Sharp) unless it is already present in a registered `models/sharp` directory.
+5. To preview an existing Gaussian Splat instead, enable **Use SPLAT as input** and connect a native `SPLAT` input or enter a file path in `splat_path`. This mode bypasses the SHARP model and does not require the model loader.
 
 The checkpoint is approximately 2.7 GB. It is not included in this repository.
 
@@ -51,7 +52,7 @@ FP16 is the default precision and is recommended for a balance of visual quality
 
 An example ComfyUI workflow is provided at [`workflow/gaussian-stereo-workflow.json`](workflow/gaussian-stereo-workflow.json). Load it into ComfyUI to see how the model loader, image input, and stereo preview node are connected.
 
-The preview node currently processes one image per run (batch size 1). Its `IMAGE` output is captured from the browser viewer after the generated scene is loaded (the viewer uses a PLY preview even when the exported file is SPZ or KSPLAT), so the ComfyUI browser tab must remain open during execution. The `IMAGE` output reflects the viewer settings at the time of that run; later interactive changes do not modify the already-returned image. Connect it to any ComfyUI image-processing or save node (including nodes that support WebP and quality settings). The separate `SPLAT` output exposes the Gaussian data itself and can be connected to compatible 3D/Gaussian Splat nodes; it is available whether or not file export is enabled.
+The preview node currently processes one image or SPLAT item per run (batch size 1). Its `IMAGE` output is captured from the browser viewer after the scene is loaded (the viewer uses a temporary PLY preview even when the exported file is SPZ or KSPLAT, or when the source is a native SPLAT/file), so the ComfyUI browser tab must remain open during execution. The `IMAGE` output reflects the viewer settings at the time of that run; later interactive changes do not modify the already-returned image. If the browser tab is suspended and the initial capture times out, the node logs a warning and completes normally: Image mode returns the source image as a fallback, while SPLAT-file mode returns a 1×1 black placeholder. The `SPLAT` output is preserved in both cases. Connect it to any ComfyUI image-processing or save node. The separate `SPLAT` output exposes the Gaussian data itself and can be connected to compatible 3D/Gaussian Splat nodes; it is available whether or not file export is enabled.
 
 ## Node inputs
 
@@ -65,18 +66,23 @@ The preview node currently processes one image per run (batch size 1). Its `IMAG
 
 **Outputs:**
 - `IMAGE` — the initial viewer composition (mono image or side-by-side stereo pair), captured from the same browser canvas composition used by Save to Disk and Copy to Clipboard.
-- `SPLAT` — the generated Gaussian data in ComfyUI's native SPLAT format, ready to connect to compatible Gaussian Splat nodes (for example, further processing or conversion to other 3D file formats).
+- `SPLAT` — the generated or passed-through Gaussian data in ComfyUI's native SPLAT format, ready to connect to compatible Gaussian Splat nodes (for example, further processing or conversion to other 3D file formats).
 
 | Input | Description |
 | --- | --- |
-| **model** | Connect the `model_config` output from **(Down)Load SHARP Model**. |
-| **image** | One ComfyUI `IMAGE` input. Batch size must be 1. |
-| **save_to_output** | Disabled by default. Enable it to write an exported Gaussian Splat file. Disable it to run SHARP and display the viewer/`IMAGE` output without saving an export file. The native `SPLAT` output is still returned. The viewer's internal temporary PLY is still created as needed. |
+| **Use SPLAT as input** | Disabled by default. When off, the node uses `IMAGE` + `model` and runs SHARP. When enabled, SHARP is bypassed and the node previews a connected `SPLAT` input or a file specified by `splat_path`. If both a `SPLAT` input and a path are provided, the connected input takes priority. |
+| **model** *(optional)* | Connect the `model_config` output from **(Down)Load SHARP Model** when using Image mode. Not required in SPLAT mode. |
+| **image** *(optional)* | One ComfyUI `IMAGE` input for Image mode. Batch size must be 1. |
+| **splat** *(optional)* | Native ComfyUI `SPLAT` input. Used only when **Use SPLAT as input** is enabled. |
+| **splat_path** *(optional)* | Path to an existing PLY, SPLAT, KSPLAT, or SPZ file. Relative paths are searched in ComfyUI `input`, `output`, and `temp`; any existing file can be loaded by its absolute path, regardless of its location. This is a fallback: a connected `SPLAT` input takes priority. |
+| **save_to_output** | Disabled by default. In Image mode, enable it to write an exported Gaussian Splat file. In SPLAT mode, the input is previewed directly and this export setting is ignored. |
 | **format** | `ply` (default), `spz`, or `ksplat`. PLY stores the Gaussian attributes as floating-point values; SPZ and KSPLAT are more compact and quantize some attributes. |
 | **save_path** | Destination folder (used when `save_to_output` is enabled). Empty saves directly to `ComfyUI/output`; a relative path such as `renders/SHARP` is created inside `output`; a drive-qualified absolute path such as `D:\Renders\SHARP` is used as-is. |
-| **image_path** *(optional)* | A source image path or filename. The exported file uses its basename without the original extension. If omitted, the node generates sequential names such as `gaussian_splat_00001.ply`, `gaussian_splat_00002.ply`, and so on. |
-| **focal_length_mm** | SHARP camera focal length in millimeters. Default: `30.0`. This is used during 3D reconstruction and changes the geometry predicted by SHARP; changing it requires running the preview node again. |
+| **image_path** *(optional)* | A source image path or filename in Image mode. The exported file uses its basename without the original extension. If omitted, the node generates sequential names such as `gaussian_splat_00001.ply`, `gaussian_splat_00002.ply`, and so on. |
+| **focal_length_mm** | Image mode only. SHARP camera focal length in millimeters. Default: `30.0`. This is used during 3D reconstruction and changes the geometry predicted by SHARP; changing it requires running the preview node again. |
 | **extrinsics** and **intrinsics** *(optional)* | Connect both to provide the source camera matrices. When supplied together, their camera parameters are used instead of the focal-length value above. |
+
+If the selected mode has no source connected or specified, the node still executes and displays a reminder in the viewer instead of failing validation. In Image mode, connect `IMAGE` (and the SHARP model); in SPLAT mode, connect `SPLAT` or provide `splat_path`. The unused source is ignored when switching modes.
 
 **Perceived Depth Scale** is an additional, viewer-side alternative for changing the visible depth in real time without running SHARP again. It does not replace or restrict `focal_length_mm`: use the focal-length input when you want SHARP to perform the camera-based reconstruction with a different focal length, then run the node again to export a newly reconstructed Gaussian scene. Use Perceived Depth Scale when you want a quick visual adjustment of the already-generated scene.
 
@@ -93,18 +99,23 @@ The preview node currently processes one image per run (batch size 1). Its `IMAG
 | **Copy to Clipboard** | Copies the current viewer image to the clipboard. |
 | **Reset View** | Smoothly returns the camera to its initial view. |
 
-### Advanced Settings
+### Advanced Controls (Experimental)
 
-The advanced controls are arranged in two rows:
+The advanced controls are arranged in several compact rows:
 
 | Control | Description |
 | --- | --- |
 | **Swap Mouse Buttons** | Off by default: left mouse button rotates/orbits the view and right mouse button pans. Enable it to reverse those actions. |
 | **Splat Size Scale** | Changes the rendered size of the Gaussian splats without changing their centers or the camera position. Default: `1.0`. |
 | **Perceived Depth Scale** | Applies a radial transform to Gaussian centers around the camera's initial position. Values below `1.00×` reduce perceived depth; values above `1.00×` increase it. `1.00×` is neutral. |
-| **Reset** (next to Perceived Depth Scale) | Restores Perceived Depth Scale to `1.00×`. |
+| **Reference Depth** | Selects a depth percentile from `P0` to `P100` for Dolly Zoom. The viewer samples up to 100,000 Gaussian centers in front of the initial camera and precomputes all 101 percentile values once after loading. The displayed number is the selected depth in scene units. |
+| **Dolly Zoom** | Moves the camera forward or backward while adjusting the field of view to approximately preserve the apparent size of the selected reference depth. `0%` is neutral; positive values move forward and widen the FOV, while negative values move backward and narrow it. Forward travel is limited by the available distance to the orbit target and 80% of the remaining distance to the selected reference depth. Reverse travel is limited to 2 times the current camera-to-target distance (so the resulting distance cannot exceed 3 times its current value), with a second limit that prevents the compensated FOV from narrowing below 0.5°. |
+| **FOV Adjustment** | Adds an independent field-of-view offset, combined with the Dolly Zoom compensation. |
+| **Reset buttons** | Each reset button restores its associated slider to its default value. |
 
 Perceived Depth Scale is a viewer-side geometric adjustment for real-time changes. It does not rerun SHARP or change the model's predicted depth. It preserves the angular direction of Gaussian centers from the initial camera position while scaling their distance from that point. For a camera-based change to the reconstructed geometry, use the preview node's **focal_length_mm** input and run inference again; both controls are available for their different purposes.
+
+Dolly Zoom is a separate, bidirectional camera effect. Positive values move the camera forward; negative values move it backward. The reference-depth slider uses a percentile rather than a linear distance scale, so its 101 positions remain useful when a scene contains a wide range of depths. The percentile distribution is calculated once when a PLY is loaded; it is not recalculated while moving the sliders. Dolly Zoom is a perspective approximation: it compensates the field of view for the camera's forward or backward movement, but cannot keep every object at the selected depth perfectly fixed when the selected depth represents a broad or irregular group of splats. The existing FOV Adjustment remains available and is applied together with this compensation.
 
 ### Export naming and temporary preview cleanup
 
@@ -150,7 +161,7 @@ The SHARP architecture files retain Apple's copyright and license notices. The C
 
 ## Related Projects
 
-- [ComfyUI-SHARP-VR-Video](https://github.com/jerg-git/ComfyUI-SHARP-VR-Video) — an independent community fork of this project focused on processing video frames in batches and generating side-by-side stereoscopic video for VR.
+- [ComfyUI-SHARP-VR-Video](https://github.com/jerg-git/ComfyUI-SHARP-VR-Video) — a fork of this project focused on processing video frames in batches and generating side-by-side stereoscopic video for VR.
 
 ## Acknowledgements and upstream projects
 
@@ -160,3 +171,5 @@ The SHARP architecture files retain Apple's copyright and license notices. The C
 - [gsplat.js](https://github.com/dylanebert/gsplat.js) — Gaussian Splat rendering library.
 
 This repository includes the required notices and license texts. It does not claim authorship of the upstream model or third-party viewer components.
+
+
